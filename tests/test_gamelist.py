@@ -539,3 +539,31 @@ def test_rom_path_value_adds_ps3_extension_for_folder_rom():
 
     rom = {"fs_name": "Battle Fantasia (E)", "platform_fs_slug": "ps3", "fs_extension": ""}
     assert _rom_path_value(rom) == "./Battle Fantasia (E).ps3"
+
+
+class StubClientSharedSystem(StubClient):
+    """Two RomM platforms mapped to one ES-DE system."""
+
+    def list_platforms(self):
+        return [
+            PlatformSummary(id=1, fs_slug="fbneo", name="FBNeo"),
+            PlatformSummary(id=2, fs_slug="fbneo", name="Cave"),
+        ]
+
+    def list_roms_raw(self, use_cache: bool = True):
+        return [
+            {"id": 10, "platform_id": 1, "fs_name": "a.zip", "name": "A"},
+            {"id": 11, "platform_id": 2, "fs_name": "b.zip", "name": "B"},
+        ]
+
+
+def test_platforms_sharing_a_system_share_one_gamelist(tmp_path: Path):
+    config = make_config(tmp_path)
+
+    results = apply_gamelist_plan(config, StubClientSharedSystem())
+    assert len(results) == 1
+    assert results[0].plan.total_roms == 2
+
+    # A second run must not drop either platform's entries as stale.
+    plans = build_gamelist_plan(config, StubClientSharedSystem())
+    assert [(p.removed_entries, p.new_entries) for p in plans] == [(0, 0)]

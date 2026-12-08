@@ -73,6 +73,14 @@ class EsdeConfig(BaseModel):
             "(ps2, gc, wii, psp, dreamcast, switch)."
         ),
     )
+    system_map: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "RomM platform slug -> ES-DE system folder, for RomM platforms ES-DE has no "
+            "system of that name for. ROMs, gamelists and media of every platform mapped "
+            "to the same system land together in that system's folder."
+        ),
+    )
     extras_path: str = Field(
         default="",
         description=(

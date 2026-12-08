@@ -529,6 +529,19 @@ Bifrost writes a structured log to `~/.local/share/bifrost/logs/bifrost.log` on 
 
 ---
 
+## Platforms ES-DE doesn't know
+
+Bifrost names each ES-DE folder after the platform's slug in RomM, so a custom RomM platform such as `toaplan_cave_stg` gets a folder ES-DE ignores. Map it to an ES-DE system with `[esde].system_map`:
+
+```toml
+[esde]
+system_map = { toaplan_cave_stg = "fbneo" }
+```
+
+RomM 5.5 also retired several arcade slugs (for example `cps1`/`cps2`/`cps3` now live under `arcade`), so a folder that RomM maps elsewhere than its name can be pointed at the right ES-DE system the same way.
+
+ROM links, gamelist entries and media then go to the `fbneo` folder, merged with that platform's own games. Run `bifrost sync --apply` afterwards; the old `toaplan_cave_stg` folder shows up under [Orphan platform folders](#orphan-platform-folders) for removal.
+
 ## Games with extras (folder ROMs)
 
 RomM turns a ROM into a folder (a "multi-file game") as soon as you add extras to it — mods, DLC, manuals, soundtracks — either by uploading it that way or by adding files to an existing single-file ROM (the ROM keeps its ID). ES-DE launches files, not folders, so for single-image systems (`ps2`, `gc`, `wii`, `psp`, `dreamcast`, `switch`) Bifrost links the game file at the top level of the folder and leaves the extras subfolders alone. Names in ES-DE, media and gamelist entries stay the same as before the ROM became a folder.
