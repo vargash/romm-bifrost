@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 
@@ -118,3 +120,51 @@ def test_list_roms_accepts_paged_payload() -> None:
     assert len(roms) == 1
     assert roms[0].fs_name == "game.chd"
     client.close()
+
+
+def test_list_roms_does_not_send_removed_filter_values_param() -> None:
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/roms":
+            seen.append(dict(request.url.params))
+            return httpx.Response(200, json={"items": [], "total": 0})
+        return httpx.Response(404, json={})
+
+    client = RommApiClient(make_config(), transport=httpx.MockTransport(handler))
+    client.list_roms_raw(use_cache=False)
+    client.close()
+
+    assert seen
+    assert all("with_filter_values" not in params for params in seen)
+
+
+@pytest.mark.parametrize("state_id", [None, 7])
+def test_upload_state_file_sends_device_id(tmp_path: Path, state_id: int | None) -> None:
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.url.params))
+        return httpx.Response(200, json={"id": 7})
+
+    state = tmp_path / "Mario.state1"
+    state.write_bytes(b"state")
+    client = RommApiClient(make_config(), transport=httpx.MockTransport(handler))
+    client.upload_state_file(1, state, state_id=state_id, device_id="device-1")
+    client.close()
+
+    assert seen[0]["device_id"] == "device-1"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "missing"),
+    [
+        (404, '{"detail":"Not Found"}', True),
+        (405, '{"detail":"Method Not Allowed"}', True),
+        (404, '{"detail":"Token is bound to another device"}', False),
+        (403, '{"detail":"Forbidden"}', False),
+    ],
+)
+def test_api_error_endpoint_missing(status: int, body: str, missing: bool) -> None:
+    exc = ApiError(f"RomM API request failed: {status} {body}", http_status=status)
+    assert exc.endpoint_missing is missing
