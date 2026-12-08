@@ -139,7 +139,8 @@ def run_save_api_preflight(config: AppConfig, client: RommApiClient) -> Prefligh
     (b) device_id configured + device exists in RomM
     (c) POST /api/sync/negotiate capability ping:
         200  → modern negotiate available
-        404/405 → legacy fallback mode (warn)
+        404 "Not Found"/405 → legacy fallback mode (warn)
+        other 404 → token bound to another device (error)
         401/403 → token missing sync scopes (error)
         other  → warn only (fail-open; RomM may be temporarily degraded)
     """
@@ -182,11 +183,17 @@ def run_save_api_preflight(config: AppConfig, client: RommApiClient) -> Prefligh
     try:
         client.negotiate_sync(SyncNegotiatePayload(device_id=device_id, saves=[]))
     except ApiError as exc:
-        if exc.http_status in {404, 405}:
+        if exc.endpoint_missing:
             result.warnings.append(
                 f"RomM /sync/negotiate not available (HTTP {exc.http_status}) — "
                 "legacy upload fallback will be used. "
                 "Set romm.legacy_upload_fallback = true in config.toml to suppress this warning."
+            )
+        elif exc.http_status == 404:
+            result.errors.append(
+                "RomM answered 404 to the sync negotiation: the client token is probably "
+                f"bound to a different device than '{device_id}'. Re-run "
+                "'bifrost device-enroll --replace' or use the token paired with this device."
             )
         elif exc.http_status in {401, 403}:
             result.errors.append(

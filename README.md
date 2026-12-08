@@ -468,7 +468,7 @@ See `[[sync.core_mappings]]` in [`config.example.toml`](config.example.toml) for
 
 ### Logs
 
-Bifrost writes a structured log to `~/.local/share/bifrost/logs/bifrost.log` on every sync run. The log rotates at 10 MB and keeps 5 backups.
+Bifrost writes a structured log to `~/.local/share/bifrost/logs/bifrost.log` on every sync run. The log rotates at 10 MB and keeps 5 backups. Pass `-v`/`--verbose` before the command (for example `bifrost -v save sync`) to log at DEBUG level and echo the log to stderr; `BIFROST_DEBUG=1` raises the level without the echo.
 
 ---
 

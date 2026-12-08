@@ -22,6 +22,18 @@ class ApiError(BifrostError):
         super().__init__(message)
         self.http_status = http_status
 
+    @property
+    def endpoint_missing(self) -> bool:
+        """True when the route itself does not exist on the server.
+
+        A missing route answers with FastAPI's bare ``{"detail":"Not Found"}``. RomM 5.5 also
+        answers 404 when a device-bound token names another device, which is not a missing
+        route and must not be mistaken for one.
+        """
+        if self.http_status == 405:
+            return True
+        return self.http_status == 404 and str(self).rstrip().endswith('{"detail":"Not Found"}')
+
 
 class AuthenticationError(BifrostError):
     """Raised when RomM API authentication fails."""

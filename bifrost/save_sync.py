@@ -502,6 +502,11 @@ def _lookup_local_file_for_operation(
     return None
 
 
+# RomM 5.5+: a save held by a snapshot is never rewritten (409 on legacy routes, 423 on
+# RetroArch Cloud Sync).
+_SNAPSHOT_LOCKED_STATUSES = frozenset({409, 423})
+
+
 def _legacy_negotiate(
     local_states: list[ClientSaveState],
     remote_save_index: dict[tuple[int, str], SaveSummary],
@@ -894,7 +899,7 @@ def build_save_sync_preview(
                 negotiate_response.total_delete,
             )
         except ApiError as exc:
-            if exc.http_status in {404, 405}:
+            if exc.endpoint_missing:
                 raw_operations, session_id = _legacy_negotiate(
                     local_states,
                     remote_save_index,
@@ -1175,17 +1180,29 @@ def execute_save_sync_preview(
                             _save_lookup_key(operation.rom_id, operation.file_name)
                         )
                         if existing is not None:
-                            client.upload_save_file(
-                                rom_id=operation.rom_id,
-                                save_path=local_file.path,
-                                device_id=preview.device_id,
-                                session_id=preview.session_id,
-                                save_id=existing.id,
-                                overwrite=True,
-                                emulator=_emulator,
-                                slot=_slot,
-                                upload_file_name=_upload_name,
-                            )
+                            try:
+                                client.upload_save_file(
+                                    rom_id=operation.rom_id,
+                                    save_path=local_file.path,
+                                    device_id=preview.device_id,
+                                    session_id=preview.session_id,
+                                    save_id=existing.id,
+                                    overwrite=True,
+                                    emulator=_emulator,
+                                    slot=_slot,
+                                    upload_file_name=_upload_name,
+                                )
+                            except ApiError as put_exc:
+                                if put_exc.http_status in _SNAPSHOT_LOCKED_STATUSES:
+                                    raise ApiError(
+                                        f"{operation.file_name} is held by a RomM snapshot "
+                                        "and cannot be overwritten through the legacy route "
+                                        f"(HTTP {put_exc.http_status}). Disable "
+                                        "romm.legacy_upload_fallback so it uploads as a "
+                                        "new snapshot.",
+                                        http_status=put_exc.http_status,
+                                    ) from put_exc
+                                raise
                         else:
                             raise exc
                     else:

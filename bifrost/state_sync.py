@@ -275,6 +275,7 @@ def execute_state_sync_preview(
                     rom_id=operation.rom_id,
                     state_path=local_state.path,
                     state_id=operation.state_id,
+                    device_id=config.romm.device_id,
                 )
             except ApiError as exc:
                 if operation.state_id is None:
@@ -292,6 +293,7 @@ def execute_state_sync_preview(
                         rom_id=operation.rom_id,
                         state_path=local_state.path,
                         state_id=existing.id,
+                        device_id=config.romm.device_id,
                     )
                 else:
                     raise exc

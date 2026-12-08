@@ -819,7 +819,7 @@ def test_legacy_fallback_includes_download_in_push_pull_mode(tmp_path: Path) -> 
                 ],
             )
         if request.url.path == "/api/sync/negotiate":
-            return httpx.Response(404, json={})
+            return httpx.Response(404, json={"detail": "Not Found"})
         return httpx.Response(404, json={})
 
     client = RommApiClient(config, transport=httpx.MockTransport(handler))

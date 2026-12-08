@@ -232,10 +232,6 @@ class OutputConfig(BaseModel):
     """CLI output settings."""
 
     format: str = Field(default="table", description="CLI output format.")
-    verbose: bool = Field(default=False, description="Enable verbose logging output.")
-    log_file: str = Field(
-        default="", description="Override the default log file path. Empty = default location."
-    )
 
 
 class CacheConfig(BaseModel):

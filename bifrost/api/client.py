@@ -279,7 +279,6 @@ class RommApiClient:
                     "offset": offset,
                     "with_total": False,
                     "with_char_index": False,
-                    "with_filter_values": False,
                     "with_rom_id_index": False,
                     "with_files": False,
                 },
@@ -464,15 +463,21 @@ class RommApiClient:
         state_path: Path,
         emulator: str | None = None,
         state_id: int | None = None,
+        device_id: str | None = None,
     ) -> dict[str, Any]:
         with state_path.open("rb") as handle:
             files = {"stateFile": (state_path.name, handle, "application/octet-stream")}
+            device_params = {"device_id": device_id} if device_id else None
             if state_id is not None:
-                data = self._request_json("PUT", f"/api/states/{state_id}", files=files)
+                data = self._request_json(
+                    "PUT", f"/api/states/{state_id}", params=device_params, files=files
+                )
             else:
                 params: dict[str, Any] = {"rom_id": rom_id}
                 if emulator:
                     params["emulator"] = emulator
+                if device_id:
+                    params["device_id"] = device_id
                 data = self._request_json("POST", "/api/states", params=params, files=files)
 
         if not isinstance(data, dict):
@@ -585,7 +590,6 @@ class RommApiClient:
             "limit": 1,
             "offset": 0,
             "with_char_index": False,
-            "with_filter_values": False,
             "with_rom_id_index": False,
             "with_files": False,
             **filters,
@@ -707,7 +711,6 @@ class RommApiClient:
                 "limit": 1000,
                 "offset": 0,
                 "with_char_index": False,
-                "with_filter_values": False,
                 "with_rom_id_index": False,
                 "with_files": False,
             },
@@ -742,7 +745,6 @@ class RommApiClient:
                     "limit": limit,
                     "offset": offset,
                     "with_char_index": False,
-                    "with_filter_values": False,
                     "with_rom_id_index": False,
                     "with_files": False,
                 },

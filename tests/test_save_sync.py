@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from click.testing import CliRunner
 
 from bifrost.api.client import RommApiClient
@@ -2271,3 +2272,116 @@ def test_execute_download_restores_local_slot_suffix_for_duckstation(tmp_path: P
     destination = saves_root / "duckstation/saves/Klonoa - Door to Phantomile (USA)_1.mcd"
     assert destination.exists(), list((saves_root / "duckstation/saves").iterdir())
     assert destination.read_bytes() == b"remote-save-data"
+
+SNAPSHOT_SRM = "Monkey Hero (Europe) (En,Fr,De,It).srm"
+
+
+def _write_snapshot_config(tmp_path: Path, *, fallback: bool) -> Path:
+    config_path = tmp_path / "config.toml"
+    saves_root = tmp_path / "saves"
+    (saves_root / "retroarch/saves").mkdir(parents=True, exist_ok=True)
+    (saves_root / "retroarch/saves" / SNAPSHOT_SRM).write_bytes(b"save-data")
+    config_path.write_text(
+        f"""
+[romm]
+url = "http://romm.local"
+client_token = "rmm_token"
+device_id = "device-1"
+legacy_upload_fallback = {str(fallback).lower()}
+
+[emudeck]
+saves_path = "{saves_root}"
+""".strip(),
+        encoding="utf-8",
+    )
+    config_path.chmod(0o600)
+    return config_path
+
+
+def _snapshot_handler(negotiate: httpx.Response, put_status: int) -> Any:
+    save = {
+        "id": 88,
+        "rom_id": 3670,
+        "user_id": 1,
+        "file_name": SNAPSHOT_SRM,
+        "updated_at": "2026-06-19T00:00:00Z",
+    }
+    operation = {
+        "session_id": 14,
+        "operations": [
+            {
+                "action": "upload",
+                "rom_id": 3670,
+                "file_name": SNAPSHOT_SRM,
+                "reason": "Save exists on client but not on server",
+            }
+        ],
+        "total_upload": 1,
+        "total_download": 0,
+        "total_conflict": 0,
+        "total_no_op": 0,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/devices/device-1":
+            return httpx.Response(200, json={"device_id": "device-1"})
+        if path == "/api/roms":
+            rom = {"id": 3670, "name": SNAPSHOT_SRM[:-4], "fs_name": SNAPSHOT_SRM[:-4] + ".chd"}
+            return httpx.Response(200, json={"items": [rom], "total": 1})
+        if path == "/api/sync/negotiate":
+            return negotiate if negotiate.status_code != 200 else httpx.Response(200, json=operation)
+        if path == "/api/saves" and request.method == "POST":
+            return httpx.Response(500, text="Internal Server Error")
+        if path == "/api/saves" and request.method == "GET":
+            has_device = request.url.params.get("device_id") == "device-1"
+            return httpx.Response(200, json=[] if has_device else [save])
+        if path == "/api/saves/88" and request.method == "PUT":
+            return httpx.Response(put_status, json={"detail": "held by a snapshot"})
+        if path.startswith("/api/sync/sessions/"):
+            return httpx.Response(404, json={})
+        return httpx.Response(404, json={})
+
+    return handler
+
+
+def _patch_transport(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    original_init = httpx.Client.__init__
+
+    def patched_init(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+
+
+@pytest.mark.parametrize("status", [409, 423])
+def test_legacy_fallback_put_on_snapshot_held_save_explains_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
+) -> None:
+    config_path = _write_snapshot_config(tmp_path, fallback=True)
+    _patch_transport(monkeypatch, _snapshot_handler(httpx.Response(200), status))
+
+    result = CliRunner().invoke(
+        main,
+        ["save", "sync", "--config", str(config_path), "--apply", "--only-file", SNAPSHOT_SRM],
+    )
+
+    # The details table wraps long cells, so check the short, stable tail of the message.
+    assert result.exit_code != 0
+    assert "new snapshot" in result.output
+
+
+def test_negotiate_404_from_device_bound_token_does_not_fall_back_to_legacy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config_path = _write_snapshot_config(tmp_path, fallback=False)
+    bound = httpx.Response(404, json={"detail": "Token is bound to another device"})
+    _patch_transport(monkeypatch, _snapshot_handler(bound, 200))
+
+    result = CliRunner().invoke(
+        main, ["save", "sync", "--config", str(config_path), "--only-file", SNAPSHOT_SRM]
+    )
+
+    assert result.exit_code != 0
+    assert "404" in result.output
