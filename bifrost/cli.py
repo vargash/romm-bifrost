@@ -45,7 +45,7 @@ from bifrost.config import (
 from bifrost.errors import ApiError, AuthenticationError, ConfigError, NetworkError
 from bifrost.gamelist import apply_gamelist_delta, apply_gamelist_plan, build_gamelist_plan
 from bifrost.locking import SaveSyncLockError, save_sync_lock
-from bifrost.logging_setup import setup_file_logging
+from bifrost.logging_setup import set_verbose, setup_file_logging
 from bifrost.multidisc import (
     M3uOperation,
     apply_m3u_operation,
@@ -194,8 +194,15 @@ def api_errors(console: Console) -> Iterator[None]:
 
 @click.group(help="Bifrost: RomM <-> ES-DE bridge CLI")
 @click.version_option(version=_bifrost_version, prog_name="bifrost")
-def main() -> None:
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Log at DEBUG level, to the log file and to stderr.",
+)
+def main(verbose: bool) -> None:
     """Main CLI group."""
+    set_verbose(verbose)
 
 
 @main.group(name="save", help="Sync, untrack, watch and debug local save files.")

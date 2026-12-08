@@ -179,9 +179,9 @@ else
   bifrost config migrate
 fi
 
-# ── read save_sync_enabled from config ────────────────────────────────────
-_save_sync_enabled=$(python3 - <<'PYEOF'
-import tomllib, os, sys
+# ── read save_sync_enabled and device_id from config ──────────────────────
+_config_state=$(python3 - <<'PYEOF'
+import tomllib, os
 path = os.path.expanduser(
     os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config"))
     + "/bifrost/config.toml"
@@ -189,19 +189,28 @@ path = os.path.expanduser(
 try:
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    print("true" if data.get("sync", {}).get("save_sync_enabled", True) else "false")
+    enabled = "true" if data.get("sync", {}).get("save_sync_enabled", True) else "false"
+    enrolled = "true" if str(data.get("romm", {}).get("device_id", "")).strip() else "false"
+    print(enabled, enrolled)
 except Exception:
-    print("true")
+    print("true false")
 PYEOF
 )
+read -r _save_sync_enabled _device_enrolled <<< "$_config_state"
 
-# ── device enrollment (only when save sync is enabled) ────────────────────
+# ── device enrollment (only when save sync is enabled and no device is enrolled yet) ──
+# An existing device_id is kept: re-running device-enroll would fail and wrongly
+# switch the units to --no-save-sync, leaving bifrost-save-watch on the old code.
 if [[ "$_save_sync_enabled" == "true" ]]; then
-  echo ""
-  info "Enrolling device with RomM for save sync..."
-  if ! bifrost device-enroll; then
-    warn "Device enrollment did not complete — save sync won't work until you run 'bifrost device-enroll'"
-    _save_sync_enabled=false
+  if [[ "$_device_enrolled" == "true" ]]; then
+    info "Device already enrolled — skipping device enrollment"
+  else
+    echo ""
+    info "Enrolling device with RomM for save sync..."
+    if ! bifrost device-enroll; then
+      warn "Device enrollment did not complete — save sync won't work until you run 'bifrost device-enroll'"
+      _save_sync_enabled=false
+    fi
   fi
 fi
 

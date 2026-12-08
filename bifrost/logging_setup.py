@@ -13,6 +13,15 @@ _LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _DATE_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
+_verbose = False
+
+
+def set_verbose(enabled: bool = True) -> None:
+    """Force DEBUG logging for this process (the CLI's -v/--verbose flag)."""
+    global _verbose
+    _verbose = enabled
+
+
 def _log_dir() -> Path:
     xdg_data_home = os.environ.get("XDG_DATA_HOME")
     base = (
@@ -23,17 +32,18 @@ def _log_dir() -> Path:
     return base / "bifrost" / "logs"
 
 
-def setup_file_logging(verbose: bool = False) -> Path:
+def setup_file_logging() -> Path:
     """Configure rotating file logger. Returns the log file path.
 
     Idempotent: safe to call multiple times per process.
-    Set BIFROST_DEBUG=1 in environment to force DEBUG level.
+    DEBUG level when -v/--verbose was given (see set_verbose) or BIFROST_DEBUG=1 is set;
+    with -v the records are also echoed to stderr.
     """
     log_dir = _log_dir()
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "bifrost.log"
 
-    level = logging.DEBUG if (verbose or os.environ.get("BIFROST_DEBUG") == "1") else logging.INFO
+    level = logging.DEBUG if (_verbose or os.environ.get("BIFROST_DEBUG") == "1") else logging.INFO
 
     logger = logging.getLogger("bifrost")
     if logger.handlers:
@@ -51,6 +61,11 @@ def setup_file_logging(verbose: bool = False) -> Path:
 
     logger.setLevel(level)
     logger.addHandler(handler)
+    if _verbose:
+        echo = logging.StreamHandler()
+        echo.setLevel(level)
+        echo.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
+        logger.addHandler(echo)
     logger.propagate = False
 
     return log_path

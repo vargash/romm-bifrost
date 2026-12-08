@@ -96,8 +96,6 @@ expected_size_bytes = 131072   # truncates a foreign trailer some clients append
 
 [output]
 format = "table"
-verbose = false
-log_file = ""
 
 [cache]
 enabled = true
