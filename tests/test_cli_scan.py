@@ -96,3 +96,20 @@ client_token = "rmm_token"
     assert "Unmatched ROMs" in result.output
     assert "Duplicate ROMs" in result.output
     assert "Missing ROMs" in result.output
+
+
+def test_list_platforms_applies_esde_system_map() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=[
+                {"id": 1, "fs_slug": "toaplan_cave_stg", "name": "Cave"},
+                {"id": 2, "fs_slug": "nes", "name": "NES"},
+            ],
+        )
+
+    config = make_config()
+    config.esde.system_map = {"toaplan_cave_stg": "fbneo"}
+    client = RommApiClient(config, transport=httpx.MockTransport(handler))
+    assert [p.fs_slug for p in client.list_platforms()] == ["fbneo", "nes"]
+    client.close()

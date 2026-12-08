@@ -521,14 +521,26 @@ def _render_xml(root: ET.Element, top_level_siblings: list[ET.Element] | None = 
     return "\n".join(parts) + "\n"
 
 
-def _roms_by_platform(roms: list[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
-    grouped: dict[int, list[dict[str, Any]]] = {}
+def _roms_by_slug(
+    roms: list[dict[str, Any]], platform_slug_by_id: dict[int, str]
+) -> dict[str, list[dict[str, Any]]]:
+    """ROMs per ES-DE system folder; platforms mapped to one system share a gamelist."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for rom in roms:
         platform_id = rom.get("platform_id")
-        if not isinstance(platform_id, int):
-            continue
-        grouped.setdefault(platform_id, []).append(rom)
+        slug = platform_slug_by_id.get(platform_id) if isinstance(platform_id, int) else None
+        if slug:
+            grouped.setdefault(slug, []).append(rom)
     return grouped
+
+
+def _platforms_by_slug(platforms: list[PlatformSummary]) -> list[PlatformSummary]:
+    """One platform per ES-DE system folder (the first one listed)."""
+    unique: dict[str, PlatformSummary] = {}
+    for platform in platforms:
+        if platform.fs_slug:
+            unique.setdefault(platform.fs_slug, platform)
+    return list(unique.values())
 
 
 def apply_gamelist_delta(
@@ -546,14 +558,11 @@ def apply_gamelist_delta(
     platforms = client.list_platforms()
     platform_slug_by_id = {p.id: p.fs_slug for p in platforms if p.fs_slug}
     delta_roms_raw, _ = _with_launch_names(config, client, delta_roms_raw, platform_slug_by_id)
-    grouped = _roms_by_platform(delta_roms_raw)
+    grouped = _roms_by_slug(delta_roms_raw, platform_slug_by_id)
     gamelists_root = Path(config.esde.gamelists_path).expanduser()
     results: list[GamelistApplyResult] = []
 
-    for platform_id, platform_roms in grouped.items():
-        slug = platform_slug_by_id.get(platform_id)
-        if not slug:
-            continue
+    for slug, platform_roms in grouped.items():
         output_path = gamelists_root / slug / "gamelist.xml"
         root, top_level_siblings = _parse_existing_file(output_path)
         existing_by_path: dict[str, ET.Element] = {}
@@ -621,14 +630,14 @@ def build_gamelist_plan(config: AppConfig, client: RommApiClient) -> list[Gameli
     roms = client.list_roms_raw()
     slug_by_id = {p.id: p.fs_slug for p in platforms if p.fs_slug}
     roms, folder_multidisc_ids = _with_launch_names(config, client, roms, slug_by_id)
-    grouped = _roms_by_platform(roms)
+    grouped = _roms_by_slug(roms, slug_by_id)
 
     plans: list[GamelistPlan] = []
     gamelists_root = Path(config.esde.gamelists_path).expanduser()
 
-    for platform in platforms:
+    for platform in _platforms_by_slug(platforms):
         plan = _build_platform_plan(
-            platform, grouped.get(platform.id, []), gamelists_root, folder_multidisc_ids
+            platform, grouped.get(platform.fs_slug or "", []), gamelists_root, folder_multidisc_ids
         )
         if plan is not None and plan.total_roms > 0:
             plans.append(plan)
@@ -742,12 +751,12 @@ def apply_gamelist_plan(config: AppConfig, client: RommApiClient) -> list[Gameli
     roms = client.list_roms_raw()
     slug_by_id = {p.id: p.fs_slug for p in platforms if p.fs_slug}
     roms, folder_multidisc_ids = _with_launch_names(config, client, roms, slug_by_id)
-    grouped = _roms_by_platform(roms)
+    grouped = _roms_by_slug(roms, slug_by_id)
 
     results: list[GamelistApplyResult] = []
     gamelists_root = Path(config.esde.gamelists_path).expanduser()
 
-    for platform in platforms:
+    for platform in _platforms_by_slug(platforms):
         if not platform.fs_slug:
             continue
 
@@ -760,7 +769,7 @@ def apply_gamelist_plan(config: AppConfig, client: RommApiClient) -> list[Gameli
             if key:
                 existing_by_path[key] = game
 
-        platform_roms = grouped.get(platform.id, [])
+        platform_roms = grouped.get(platform.fs_slug, [])
         disc_groups = group_multidisc_roms_raw(platform_roms)
         disc_rom_ids: set[int] = {
             rid

@@ -18,6 +18,9 @@ bios_subpath = "bios"
 roms_path = "~/ROMs"
 gamelists_path = "~/.emulationstation/gamelists"
 custom_systems_path = "~/.emulationstation/custom_systems"
+# RomM platforms ES-DE has no system for: slug in RomM -> ES-DE system folder. Platforms
+# mapped to the same system share its ROM folder, gamelist and media.
+# system_map = { toaplan_cave_stg = "fbneo" }
 # Extra platforms whose folder ROMs (games with extras) are linked through the game file
 # inside the folder. Built in: ps2, gc, wii, psp, dreamcast, switch.
 # inner_file_platforms = ["saturn"]

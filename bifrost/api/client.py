@@ -610,6 +610,16 @@ class RommApiClient:
         raise ApiError("Unexpected response type for /api/roms")
 
     def list_platforms(self, use_cache: bool = True) -> list[PlatformSummary]:
+        """Platforms with ``fs_slug`` naming the ES-DE system folder (see ``esde.system_map``)."""
+        system_map = self._config.esde.system_map
+        return [
+            p.model_copy(update={"fs_slug": system_map.get(p.fs_slug, p.fs_slug)})
+            if p.fs_slug
+            else p
+            for p in self._load_platforms(use_cache)
+        ]
+
+    def _load_platforms(self, use_cache: bool) -> list[PlatformSummary]:
         # L1: in-memory
         if use_cache and self._platforms_cache is not None:
             return self._platforms_cache
