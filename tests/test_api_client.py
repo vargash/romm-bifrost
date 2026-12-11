@@ -216,3 +216,61 @@ def test_last_sync_session_none_when_empty() -> None:
     )
     assert client.last_sync_session("dev-1") is None
     client.close()
+
+
+def _roms_client(tmp_path: Path, handler) -> RommApiClient:
+    from bifrost.config import CacheConfig
+
+    config = AppConfig(
+        romm=RommConfig(url="http://romm.local", client_token="rmm_token"),
+        cache=CacheConfig(cache_dir=str(tmp_path), ttl_roms_hours=0),  # always expired
+    )
+    return RommApiClient(config, transport=httpx.MockTransport(handler))
+
+
+def test_incremental_rom_refresh_drops_roms_deleted_on_the_server(tmp_path: Path) -> None:
+    from bifrost.cache import BifrostCache
+    from bifrost.config import CacheConfig
+
+    seed = BifrostCache(CacheConfig(cache_dir=str(tmp_path)))
+    seed.set(
+        "roms",
+        [{"id": 1, "name": "A"}, {"id": 2, "name": "Deleted"}, {"id": 3, "name": "C"}],
+        full_fetch=True,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/roms/identifiers":
+            return httpx.Response(200, json=[1, 3, 4])
+        if request.url.path == "/api/roms":
+            return httpx.Response(200, json={"items": [{"id": 4, "name": "New"}]})
+        return httpx.Response(404, json={})
+
+    client = _roms_client(tmp_path, handler)
+    assert sorted(r["id"] for r in client.list_roms_raw()) == [1, 3, 4]
+    client.close()
+
+
+def test_incremental_rom_refresh_keeps_the_cache_when_identifiers_fail(tmp_path: Path) -> None:
+    from bifrost.cache import BifrostCache
+    from bifrost.config import CacheConfig
+
+    BifrostCache(CacheConfig(cache_dir=str(tmp_path))).set(
+        "roms", [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}], full_fetch=True
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/roms/identifiers":
+            return httpx.Response(500, json={})
+        return httpx.Response(200, json={"items": []})
+
+    client = RommApiClient(
+        AppConfig(
+            romm=RommConfig(url="http://romm.local", client_token="rmm_token"),
+            cache=CacheConfig(cache_dir=str(tmp_path), ttl_roms_hours=0),
+        ),
+        retry=RetryConfig(attempts=1),
+        transport=httpx.MockTransport(handler),
+    )
+    assert sorted(r["id"] for r in client.list_roms_raw()) == [1, 2]
+    client.close()
