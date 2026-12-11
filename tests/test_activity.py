@@ -4,11 +4,17 @@ import httpx
 
 from bifrost.activity import announce_playing, clear_playing
 from bifrost.api.client import RommApiClient
-from bifrost.api.models import RomSummary
+from bifrost.api.models import PlatformSummary, RomSummary
 from bifrost.config import AppConfig, CacheConfig, RommConfig
 
 
 class RecordingClient:
+    def list_platforms(self) -> list[PlatformSummary]:
+        return [
+            PlatformSummary(id=67, fs_slug="mastersystem"),
+            PlatformSummary(id=134, fs_slug="gamegear"),
+        ]
+
     def __init__(self, fail: bool = False) -> None:
         self.fail = fail
         self.calls: list[tuple] = []
@@ -34,6 +40,19 @@ def test_announce_sends_heartbeat_for_matching_rom() -> None:
     client = RecordingClient()
     announce_playing(client, "dev-1", ["Zelda"], ROMS)
     assert client.calls == [("heartbeat", 2, "dev-1")]
+
+
+def test_announce_uses_platform_folder_when_same_file_is_on_two_platforms() -> None:
+    roms = [
+        RomSummary(id=10, fs_name="Asterix.zip", name="Asterix", platform_id=67),
+        RomSummary(id=20, fs_name="Asterix.zip", name="Asterix", platform_id=134),
+    ]
+    client = RecordingClient()
+    announce_playing(client, "dev-1", ["Asterix"], roms)
+    assert client.calls == []  # ambiguous without the path
+
+    announce_playing(client, "dev-1", ["Asterix"], roms, "/home/u/roms/gamegear/Asterix.zip")
+    assert client.calls == [("heartbeat", 20, "dev-1")]
 
 
 def test_announce_skips_without_device_or_match() -> None:

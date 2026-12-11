@@ -1725,6 +1725,7 @@ def save_sync(
                         (device_id or config.romm.device_id).strip(),
                         effective_filters,
                         list(preview.rom_index.values()),
+                        rom_path,
                     )
 
                 # Event-based direction filtering
