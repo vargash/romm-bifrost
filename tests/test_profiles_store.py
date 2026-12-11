@@ -176,3 +176,13 @@ def test_profile_name_from_username() -> None:
     assert profile_name_from_username("luca_90") == "luca_90"
     assert profile_name_from_username("???") is None
     assert profile_name_from_username("default") is None
+
+
+def test_list_hides_the_config_login_once_it_is_a_profile(config_path: Path) -> None:
+    runner = CliRunner()
+    base = ["--config", str(config_path)]
+    assert "default" in runner.invoke(main, ["profile", "list", *base]).output
+
+    save_profile(config_path, "anna", ProfileCredentials("rmm_default", "dev-d"))  # same login
+    output = runner.invoke(main, ["profile", "list", *base]).output
+    assert "anna" in output and "config.toml" not in output
