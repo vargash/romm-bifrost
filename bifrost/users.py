@@ -12,6 +12,19 @@ from bifrost.profile_store import check_removable, remove_profile
 from bifrost.revocation import config_url, credentials_of, revoke_or_owe
 
 
+class UnsentSavesError(ConfigError):
+    """Some of the user's queued saves could not be sent, so nothing was removed."""
+
+    def __init__(self, count: int, name: str, reason: str) -> None:
+        super().__init__(
+            f"{count} saved game file(s) of '{name}' could not be sent to RomM{reason}; "
+            "nothing was removed. Try again when RomM is reachable, or remove with "
+            "--discard-saves to throw them away."
+        )
+        self.count = count
+        self.reason = reason
+
+
 @dataclass(frozen=True)
 class RemovalResult:
     sent: FlushResult | None  # the user's queue, sent before removing
@@ -38,11 +51,7 @@ def remove_user(config_path: Path, name: str, *, discard_saves: bool = False) ->
             reason = f" ({exc})"
     left = len(queued_files(box))
     if left and not discard_saves:
-        raise ConfigError(
-            f"{left} saved game file(s) of '{name}' could not be sent to RomM{reason}; "
-            "nothing was removed. Try again when RomM is reachable, or remove with "
-            "--discard-saves to throw them away."
-        )
+        raise UnsentSavesError(left, name, reason)
     revoked = revoke_or_owe(config_path, credentials_of(config_path, name, config_url(config_path)))
     remove_profile(config_path, name)
     return RemovalResult(sent, left, revoked)

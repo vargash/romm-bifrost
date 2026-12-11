@@ -51,8 +51,8 @@ from bifrost.config import (
 )
 from bifrost.device_auth import (
     DeviceAuthResult,
+    begin_authorization,
     render_qr,
-    start_device_authorization,
     wait_for_approval,
 )
 from bifrost.errors import (
@@ -150,16 +150,8 @@ def _get_mac_address() -> str | None:
 
 def _authorize_device(console: Console, url: str) -> DeviceAuthResult:
     """Run the RomM device authorization flow, showing a link (and QR) to approve."""
-    hostname = sys_platform.node() or "bifrost"
     try:
-        request = start_device_authorization(
-            url,
-            identifier=_get_mac_address() or hostname,
-            name=f"Bifrost on {hostname}",
-            client_name="bifrost",
-            platform=sys_platform.system().lower(),
-            client_version=_bifrost_version,
-        )
+        request = begin_authorization(url)
         console.print("\nApprove this device in RomM:")
         console.print(f"  [cyan]{request.verification_url_complete}[/cyan]")
         console.print(

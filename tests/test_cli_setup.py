@@ -646,7 +646,7 @@ def test_setup_device_auth_stores_token_and_device_id(
         expires_in=600,
         interval=5,
     )
-    monkeypatch.setattr("bifrost.cli.start_device_authorization", lambda *a, **k: request)
+    monkeypatch.setattr("bifrost.cli.begin_authorization", lambda *a, **k: request)
     monkeypatch.setattr(
         "bifrost.cli.wait_for_approval",
         lambda *a, **k: DeviceAuthResult("rmm_from_device", "dev-9", ["roms.read"], None),
