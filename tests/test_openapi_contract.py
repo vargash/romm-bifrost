@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,3 +91,21 @@ def test_endpoint_in_spec(method: str, path: str, version: str) -> None:
     assert (method, path) in _spec_operations(version), (
         f"{method} {path} is not in the RomM {version} spec"
     )
+
+
+LIVE_URL = os.environ.get("BIFROST_OPENAPI_URL")
+
+
+@pytest.mark.skipif(not LIVE_URL, reason="set BIFROST_OPENAPI_URL to check a running RomM")
+@pytest.mark.parametrize(("method", "path"), CALLS)
+def test_endpoint_in_live_spec(method: str, path: str) -> None:
+    """Opt-in: same check against the openapi.json of a real server."""
+    assert LIVE_URL
+    paths = httpx.get(LIVE_URL, timeout=30).raise_for_status().json()["paths"]
+    live = {
+        (m.upper(), re.sub(r"\{[^}]+\}", "{}", p))
+        for p, item in paths.items()
+        for m in item
+        if m in {"get", "post", "put", "patch", "delete"}
+    }
+    assert (method, path) in live, f"{method} {path} is not in the live spec"
