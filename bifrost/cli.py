@@ -7,6 +7,7 @@ import logging
 import os
 import platform as sys_platform
 import re
+import shlex
 import shutil
 import signal
 import sys
@@ -502,40 +503,109 @@ def session_group() -> None:
 @session_group.command(
     name="start",
     help=(
-        "Ask who is playing before the frontend starts. Does nothing when there is one user, "
-        "no display or no pygame, so it can never keep the frontend from starting. "
-        "Exits 10 when 'Power off' was chosen (--with-power-off)."
+        "Ask who is playing, then optionally start the frontend (--then). The question is "
+        "skipped when there is one user, no display or no pygame, so it can never keep the "
+        "frontend from starting. Exits 10 when 'Power off' was chosen (--with-power-off); "
+        "--then is not started in that case."
     ),
+)
+@click.option(
+    "--then",
+    "then",
+    type=str,
+    default=None,
+    help="Command to start once a user is chosen, e.g. the frontend (replaces this process).",
 )
 @click.option("--with-power-off", is_flag=True, help="Offer a Power off tile next to the users.")
 @click.option("--windowed", is_flag=True, help="Do not run fullscreen.")
 @config_path_option
-def session_start(with_power_off: bool, windowed: bool, config_path: Path | None) -> None:
+def session_start(
+    then: str | None, with_power_off: bool, windowed: bool, config_path: Path | None
+) -> None:
+    log = logging.getLogger("bifrost.cli.session")
+    if then is not None:
+        try:
+            command = shlex.split(then)
+        except ValueError as exc:
+            raise click.UsageError(f"--then: {exc}") from exc
+        if not command:
+            raise click.UsageError("--then: the command is empty.")
     resolved_path = config_path or default_config_path()
+    outcome = None
     try:
         users = selectable_profiles(resolved_path)
         config = load_config(resolved_path)
-    except BifrostError as exc:
-        logging.getLogger("bifrost.cli.session").warning("session start skipped: %s", exc)
-        raise SystemExit(EXIT_OK) from exc
-    if len(users) < 2:
-        raise SystemExit(EXIT_OK)  # nobody to choose: not worth a screen
-    try:
-        from bifrost.gui.app import POWER_OFF, pygame_available, run
+        if len(users) >= 2:  # with one user there is nobody to choose
+            from bifrost.gui.app import pygame_available, run
 
-        if not pygame_available():
-            raise SystemExit(EXIT_OK)
-        outcome = run(
-            config,
-            resolved_path,
-            fullscreen=not windowed,
-            pick_user=True,
-            power_off_tile=with_power_off,
-        )
+            if pygame_available():
+                outcome = run(
+                    config,
+                    resolved_path,
+                    fullscreen=not windowed,
+                    pick_user=True,
+                    power_off_tile=with_power_off,
+                )
     except Exception as exc:  # noqa: BLE001 - e.g. no display: the frontend must still start
-        logging.getLogger("bifrost.cli.session").warning("session start skipped: %s", exc)
-        raise SystemExit(EXIT_OK) from exc
-    raise SystemExit(EXIT_POWER_OFF if outcome == POWER_OFF else EXIT_OK)
+        log.warning("user question skipped: %s", exc)
+    from bifrost.gui.app import POWER_OFF
+
+    if outcome == POWER_OFF:
+        raise SystemExit(EXIT_POWER_OFF)
+    if then is not None:
+        try:
+            os.execvp(command[0], command)
+        except OSError as exc:
+            log.error("could not start %r: %s", command[0], exc)
+            click.echo(f"Could not start {command[0]!r}: {exc}", err=True)
+            raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    raise SystemExit(EXIT_OK)
+
+
+@session_group.command(
+    name="install-desktop",
+    help="Write a desktop entry that asks who is playing, then starts the frontend.",
+)
+@click.option("--then", "then", type=str, required=True, help="Command that starts the frontend.")
+@click.option("--name", "title", type=str, default="Frontend (choose user)", show_default=True)
+@click.option("--with-power-off", is_flag=True, help="Offer a Power off tile.")
+@click.option("--dir", "directory", type=click.Path(path_type=Path), default=None)
+@click.option("--bifrost-bin", type=str, default=None, help="Override path to the bifrost binary.")
+def session_install_desktop(
+    then: str, title: str, with_power_off: bool, directory: Path | None, bifrost_bin: str | None
+) -> None:
+    from bifrost import session
+    from bifrost.gui import launcher
+
+    console = make_console()
+    try:
+        path = session.install(
+            directory or session.default_directory(),
+            launcher.bifrost_command(bifrost_bin),
+            then,
+            title,
+            with_power_off,
+        )
+    except BifrostError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(f"[green]written[/green]  {path}")
+    raise SystemExit(EXIT_OK)
+
+
+@session_group.command(name="uninstall-desktop", help="Remove the desktop entry again.")
+@click.option("--dir", "directory", type=click.Path(path_type=Path), default=None)
+def session_uninstall_desktop(directory: Path | None) -> None:
+    from bifrost import session
+
+    console = make_console()
+    try:
+        removed = session.remove(directory or session.default_directory())
+    except BifrostError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(f"[red]removed[/red]  {removed}" if removed else "Nothing to remove.")
+    raise SystemExit(EXIT_OK)
 
 
 _launcher_dir_option = click.option(
