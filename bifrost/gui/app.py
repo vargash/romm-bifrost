@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from bifrost.device_auth import qr_matrix
 from bifrost.errors import BifrostError
 from bifrost.gui import pixel, widgets
 from bifrost.gui import theme as t
-from bifrost.gui.actions_screen import ActionScreen, Command
+from bifrost.gui.actions_screen import ActionScreen, Command, Link
 from bifrost.gui.blocks import Text
 from bifrost.gui.catalog import build_screens, user_cards, user_rows
 from bifrost.gui.home import HomeScreen
@@ -891,54 +892,49 @@ def _draw_settings(
     bottom = height - t.FOOTER_H - 44  # room for the message line
     side_w = 240
 
-    # Sections
-    item_h = fonts.body.linesize + 16
+    # Sections: a rail of cards; the open one stays lit while its rows have the focus
+    item_h = fonts.body.linesize + 20
+    rail = []
     for index, name in enumerate(state.sections):
-        rect = pygame.Rect(t.MARGIN, top + index * (item_h + 4), side_w, item_h)
+        rect = pygame.Rect(t.MARGIN, top + index * (item_h + t.GAP), side_w, item_h)
         layout.sections.append(rect)
-        if index == state.section:
-            fill = t.ACCENT_DIM if state.mode == "sections" else t.SURFACE_HI
-            pygame.draw.rect(surface, fill, rect, border_radius=t.RADIUS)
-            if state.mode == "sections":
-                pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=t.RADIUS)
-        surface.blit(fonts.body.render(name, t.TEXT), (rect.x + 16, rect.y + 8))
+        rail.append((index == state.section, rect, name))
+    for current, rect, name in _focus_last(rail, lambda i: i[0] and state.mode == "sections"):
+        _card(pygame, surface, rect, current and state.mode == "sections", current, cut=8)
+        label = _fit_end(fonts.body, name, rect.width - 32)
+        color = t.TEXT if current else t.MUTED
+        surface.blit(fonts.body.render(label, color), (rect.x + 16, rect.y + 10))
 
     # Rows: label with its description underneath, value on the right
-    rows_x = t.MARGIN + side_w + t.GAP * 2
+    rows_x = t.MARGIN + side_w + t.GAP * 3
     area = pygame.Rect(rows_x, top, width - rows_x - t.MARGIN - 14, bottom - top)
     row_h = fonts.body.linesize + fonts.note.linesize + 22
-    visible = max(1, area.height // (row_h + 6))
+    visible = max(1, area.height // (row_h + t.GAP))
     total = len(state.rows)
     first = max(0, min(state.row - visible // 2, total - visible))
+    shown = []
     for position, setting in enumerate(state.rows[first : first + visible]):
         index = first + position
-        rect = pygame.Rect(area.x, area.y + position * (row_h + 6), area.width, row_h)
+        rect = pygame.Rect(area.x, area.y + position * (row_h + t.GAP), area.width, row_h)
         layout.rows.append((index, rect))
-        focused = index == state.row and state.mode != "sections"
-        pygame.draw.rect(
-            surface, t.SURFACE_HI if focused else t.SURFACE, rect, border_radius=t.RADIUS
-        )
-        if focused:
-            pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=t.RADIUS)
+        shown.append((index == state.row and state.mode != "sections", rect, setting))
+    for focused, rect, setting in _focus_last(shown, lambda i: i[0]):
+        _card(pygame, surface, rect, focused)
         value = display_text(state.config, setting) or "-"
         value_w = rect.width // 2 - 24
-        value_color = t.TEXT if focused else t.MUTED
+        value_color = t.ACCENT if focused else t.MUTED
         rendered = fonts.body.render(_fit(fonts.body, value, value_w), value_color)
-        surface.blit(rendered, (rect.right - rendered.get_width() - 16, rect.y + 10))
-        label_w = rect.width - value_w - 56
+        surface.blit(rendered, (rect.right - rendered.get_width() - 20, rect.y + 10))
+        label_w = rect.width - value_w - 64
         label = _fit_end(fonts.body, setting.label, label_w)
-        surface.blit(fonts.body.render(label, t.TEXT), (rect.x + 16, rect.y + 8))
-        note = _fit_end(fonts.note, setting.description, rect.width - 32)
+        surface.blit(fonts.body.render(label, t.TEXT), (rect.x + 20, rect.y + 8))
+        note = _fit_end(fonts.note, setting.description, rect.width - 40)
         note_y = rect.y + 12 + fonts.body.linesize
-        surface.blit(fonts.note.render(note, t.MUTED), (rect.x + 16, note_y))
+        surface.blit(fonts.note.render(note, t.MUTED), (rect.x + 20, note_y))
 
     if total > visible:
         track = pygame.Rect(area.right + 6, area.y, 6, area.height)
-        pygame.draw.rect(surface, t.SURFACE, track, border_radius=3)
-        thumb_h = max(24, track.height * visible // total)
-        thumb_y = track.y + (track.height - thumb_h) * first // max(1, total - visible)
-        thumb = pygame.Rect(track.x, thumb_y, 6, thumb_h)
-        pygame.draw.rect(surface, t.FAINT, thumb, border_radius=3)
+        _scrollbar(pygame, surface, track, visible, total, first)
 
     if state.error:
         text = _fit_end(fonts.note, state.error, width - 2 * t.MARGIN)
@@ -992,24 +988,27 @@ def _draw_actions(
 
     area = pygame.Rect(t.MARGIN, top, width - 2 * t.MARGIN - 14, height - t.FOOTER_H - top - 20)
     row_h = fonts.body.linesize + fonts.note.linesize + 22
-    visible = max(1, area.height // (row_h + 6))
+    visible = max(1, area.height // (row_h + t.GAP))
     total = len(state.entries)
     first = max(0, min(state.index - visible // 2, total - visible))
+    shown = []
     for position, entry in enumerate(state.entries[first : first + visible]):
         index = first + position
-        rect = pygame.Rect(area.x, area.y + position * (row_h + 6), area.width, row_h)
+        rect = pygame.Rect(area.x, area.y + position * (row_h + t.GAP), area.width, row_h)
         layout.rows.append((index, rect))
-        focused = index == state.index
-        pygame.draw.rect(
-            surface, t.SURFACE_HI if focused else t.SURFACE, rect, border_radius=t.RADIUS
-        )
-        if focused:
-            pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=t.RADIUS)
-        label = _fit_end(fonts.body, entry.label, rect.width - 32)
-        surface.blit(fonts.body.render(label, t.TEXT), (rect.x + 16, rect.y + 8))
-        note = _fit_end(fonts.note, entry.description, rect.width - 32)
+        shown.append((index == state.index, rect, entry))
+    for focused, rect, entry in _focus_last(shown, lambda i: i[0]):
+        _card(pygame, surface, rect, focused)
+        label = _fit_end(fonts.body, entry.label, rect.width - 80)
+        surface.blit(fonts.body.render(label, t.TEXT), (rect.x + 20, rect.y + 8))
+        note = _fit_end(fonts.note, entry.description, rect.width - 40)
         note_y = rect.y + 12 + fonts.body.linesize
-        surface.blit(fonts.note.render(note, t.MUTED), (rect.x + 16, note_y))
+        surface.blit(fonts.note.render(note, t.MUTED), (rect.x + 20, note_y))
+        if isinstance(entry, Link):  # opens another screen
+            tone = t.ACCENT if focused else t.FAINT
+            chevron = pixel.icon_surface(pygame, "chevron", 3, tone)
+            pos = (rect.right - chevron.get_width() - 20, rect.centery - chevron.get_height() // 2)
+            surface.blit(chevron, pos)
     if total > visible:
         _scrollbar(
             pygame,
@@ -1021,6 +1020,29 @@ def _draw_actions(
         )
     if state.mode == "confirm" and command is not None:
         _draw_confirm(pygame, surface, fonts, command.label, command.description)
+
+
+def _card(
+    pygame: Any, surface: Any, rect: Any, focused: bool, selected: bool = False, cut: int = 10
+) -> None:
+    """A list row as a cut-corner card; the focused one is raised and ringed."""
+    widgets.panel(
+        pygame,
+        surface,
+        rect,
+        fill=t.SURFACE_HI if focused or selected else t.SURFACE,
+        border=t.ACCENT if focused else t.BORDER,
+        border_width=2 if focused else 1,
+        cut=cut,
+        raised=focused,
+    )
+    if focused:
+        widgets.focus_ring(pygame, surface, rect, cut)
+
+
+def _focus_last(items: list[Any], is_focused: Callable[[Any], bool]) -> list[Any]:
+    """Draw order that puts the focused card last, so its glow is not painted over."""
+    return [i for i in items if not is_focused(i)] + [i for i in items if is_focused(i)]
 
 
 def _scrollbar(pygame: Any, surface: Any, track: Any, visible: int, total: int, first: int) -> None:
