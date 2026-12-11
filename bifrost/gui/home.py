@@ -21,6 +21,7 @@ TILES = (
     Tile("sync", "Sync", "Library, gamelists and saves"),
     Tile("services", "Services", "Timers and ES-DE hooks"),
     Tile("maintenance", "Maintenance", "Diagnostics, cache, scan"),
+    Tile("users", "Users", "Who is playing; saves follow the user"),
 )
 COLUMNS = 3
 

@@ -501,9 +501,14 @@ def profile_remove(name: str, yes: bool, config_path: Path | None) -> None:
     help="Open the settings window (mouse, keyboard or controller).",
 )
 @click.option("--fullscreen", is_flag=True, help="Run fullscreen, e.g. when launched from ES-DE.")
+@click.option(
+    "--pick-user",
+    is_flag=True,
+    help="Open on the users screen and quit when it is closed (a 'who is playing' prompt).",
+)
 @config_path_option
 @click.pass_context
-def gui(ctx: click.Context, fullscreen: bool, config_path: Path | None) -> None:
+def gui(ctx: click.Context, fullscreen: bool, pick_user: bool, config_path: Path | None) -> None:
     if ctx.invoked_subcommand is not None:
         return
     from bifrost.gui.app import pygame_available, run
@@ -516,7 +521,7 @@ def gui(ctx: click.Context, fullscreen: bool, config_path: Path | None) -> None:
         )
         raise SystemExit(EXIT_CONFIG_ERROR)
     loaded, resolved_path = load_config_or_exit(console, config_path)
-    run(loaded, resolved_path, fullscreen=fullscreen)
+    run(loaded, resolved_path, fullscreen=fullscreen, pick_user=pick_user)
     raise SystemExit(EXIT_OK)
 
 

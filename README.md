@@ -276,6 +276,7 @@ bifrost gui                          # add --fullscreen on a handheld
 ### Opening it from ES-DE
 
 ```bash
+bifrost gui --pick-user          # opens on the Users screen and quits when closed: a "who is playing" prompt
 bifrost gui install-launcher     # writes <esde.roms_path>/emulators/Bifrost.sh
 bifrost gui uninstall-launcher   # removes it again
 ```

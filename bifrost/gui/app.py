@@ -11,7 +11,7 @@ from bifrost.config import AppConfig, save_config
 from bifrost.gui import theme as t
 from bifrost.gui.actions_screen import ActionScreen, Command
 from bifrost.gui.blocks import Text
-from bifrost.gui.catalog import build_screens
+from bifrost.gui.catalog import build_screens, users_screen
 from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
 from bifrost.gui.logview import layout_blocks, shorten, wrap
@@ -102,8 +102,14 @@ class _Fonts:
     log: UiFont  # monospace when the system has one, so command tables line up
 
 
-def run(config: AppConfig, config_path: Path, *, fullscreen: bool = False) -> None:
-    """Open the window and block until the user quits."""
+def run(
+    config: AppConfig, config_path: Path, *, fullscreen: bool = False, pick_user: bool = False
+) -> None:
+    """Open the window and block until the user quits.
+
+    pick_user opens straight on the users screen and quits when it is left: a
+    "who is playing" prompt to show before ES-DE starts.
+    """
     import pygame
     from pygame._sdl2 import controller
 
@@ -153,6 +159,8 @@ def run(config: AppConfig, config_path: Path, *, fullscreen: bool = False) -> No
         if target.startswith("settings"):
             settings.restrict(target.partition(":")[2] or None)
             active = settings
+        elif target == "users":
+            active = screens["users"] = users_screen(start, config_path)
         else:
             active = screens[target]
 
@@ -170,11 +178,15 @@ def run(config: AppConfig, config_path: Path, *, fullscreen: bool = False) -> No
             elif active.done:
                 active.done = False
                 active = home
+                if pick_user:
+                    home.done = True
         elif settings.done:
             settings.done = False
             settings.restrict(None)
             active = previous
 
+    if pick_user:
+        go("users", home)
     layout = _Layout()
     dirty = True
     while not home.done:
