@@ -826,9 +826,10 @@ class RommApiClient:
         return items
 
     def get_rom(self, rom_id: int) -> dict[str, Any]:
-        data = self._request_json("GET", f"/api/roms/{rom_id}")
+        """Fetch one ROM with the lightweight schema (files included, no saves/states joins)."""
+        data = self._request_json("GET", f"/api/roms/{rom_id}/simple")
         if not isinstance(data, dict):
-            raise ApiError(f"Unexpected response type for /api/roms/{rom_id}")
+            raise ApiError(f"Unexpected response type for /api/roms/{rom_id}/simple")
         return data
 
     def get_device(self, device_id: str) -> dict[str, Any]:

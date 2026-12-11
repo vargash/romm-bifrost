@@ -168,3 +168,13 @@ def test_upload_state_file_sends_device_id(tmp_path: Path, state_id: int | None)
 def test_api_error_endpoint_missing(status: int, body: str, missing: bool) -> None:
     exc = ApiError(f"RomM API request failed: {status} {body}", http_status=status)
     assert exc.endpoint_missing is missing
+
+
+def test_get_rom_uses_lightweight_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/roms/7/simple"
+        return httpx.Response(200, json={"id": 7, "files": [{"file_name": "Disc 1.chd"}]})
+
+    client = RommApiClient(make_config(), transport=httpx.MockTransport(handler))
+    assert client.get_rom(7)["files"][0]["file_name"] == "Disc 1.chd"
+    client.close()

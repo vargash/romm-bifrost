@@ -62,7 +62,8 @@ def group_multidisc_roms_raw(
 def _disc_filenames_for_folder_rom(client: Any, rom_id: int) -> list[str]:
     """Fetch per-ROM detail and return disc file names sorted by disc number.
 
-    Calls GET /api/roms/<id> which returns the ``files`` list by default.
+    Calls GET /api/roms/<id>/simple, which returns ``files`` without the saves, states
+    and screenshots joins.
     Returns [] on any API error or when fewer than 2 disc files are found.
     """
     try:
@@ -88,7 +89,7 @@ def detect_folder_multidisc_from_api(
     """Return ``{rom_id: [sorted disc filenames]}`` for folder-based multi-disc ROMs.
 
     Uses the ``has_multiple_files`` flag to filter candidates, then fetches
-    ``GET /api/roms/<id>`` for each one to get the actual file names.
+    ``GET /api/roms/<id>/simple`` for each one to get the actual file names.
     Only ROM IDs with ≥2 disc files are included in the result.
     """
     result: dict[int, list[str]] = {}
