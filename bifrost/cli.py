@@ -3517,6 +3517,14 @@ def systemd_install(
     raise SystemExit(EXIT_OK)
 
 
+def _systemd_time(stamp: str) -> str:
+    """'Fri 2026-12-11 10:34:56 CET' as '2026-12-11 10:34'; anything else unchanged."""
+    parts = stamp.split()
+    if len(parts) >= 3 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[1]):
+        return f"{parts[1]} {parts[2][:5]}"
+    return stamp
+
+
 @systemd_group.command(name="status", help="Show status of all Bifrost systemd units.")
 def systemd_status() -> None:
     import subprocess
@@ -3548,10 +3556,10 @@ def systemd_status() -> None:
 
         if unit.endswith(".timer"):
             ts = props.get("NextElapseUSecRealtime", "")
-            last_str = f"next: {ts[:19]}" if ts and ts != "0" else "—"
+            last_str = f"next: {_systemd_time(ts)}" if ts and ts != "0" else "—"
         else:
             ts = props.get("ExecMainExitTimestamp", "")
-            last_str = ts[:19] if ts and ts != "0" else "—"
+            last_str = _systemd_time(ts) if ts and ts != "0" else "—"
 
         color = "green" if active in ("active", "inactive") and loaded == "loaded" else "yellow"
         table.add_row(unit, loaded, f"[{color}]{active_str}[/{color}]", last_str)

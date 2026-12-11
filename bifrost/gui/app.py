@@ -20,7 +20,7 @@ from bifrost.gui.blocks import Text
 from bifrost.gui.catalog import build_screens, user_cards, user_rows
 from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
-from bifrost.gui.logview import STATUS_INDENT, layout_blocks, shorten, wrap
+from bifrost.gui.logview import FIELD_GAP, STATUS_INDENT, layout_blocks, shorten, wrap
 from bifrost.gui.osk import OnScreenKeyboard
 from bifrost.gui.picker import PickerAction, PickerScreen
 from bifrost.gui.runner import CommandRunner, cli_argv
@@ -38,7 +38,8 @@ Screen = (
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")  # no banner on import
 
 STICK_DEADZONE = 0.6
-STICK_REPEAT_MS = 180
+REPEAT_DELAY_MS = 350  # pause before a held direction starts repeating
+REPEAT_FAST_MS = 60  # gap between repeats once it has
 STICK_POLL_MS = 30
 LOG_POLL_MS = 100
 
@@ -60,8 +61,8 @@ _HINTS: dict[str, list[tuple[str, str]]] = {
     "edit": [("A", "Key · Enter"), ("Start", "Save · Enter"), ("B", "Cancel · Esc")],
     "list": [("A", "Run · Enter"), ("B", "Back · Esc")],
     "confirm": [("A", "Run · Enter"), ("B", "Cancel · Esc")],
-    "running": [("Up/Down", "Scroll"), ("< >", "Pan"), ("B", "Cancel · Esc")],
-    "done": [("Up/Down", "Scroll"), ("< >", "Pan"), ("B", "Back · Esc")],
+    "running": [("Up/Down", "Scroll"), ("LB RB", "Page"), ("B", "Cancel · Esc")],
+    "done": [("Up/Down", "Scroll"), ("LB RB", "Page"), ("B", "Back · Esc")],
     "table": [
         ("< >", "Filter"),
         ("LB RB", "Page"),
@@ -332,31 +333,60 @@ class _Layout:
 
 
 class _StickRepeater:
-    """Turns analog stick tilt into repeated directional events."""
+    """Repeats a held direction: an analog stick tilt, or a held D-pad button.
+
+    Like a held key: one step at once, then a pause, then a quick run, so long lists can
+    be crossed without pressing a button per line.
+    """
 
     def __init__(self) -> None:
         self._axes = [0.0, 0.0]
+        self._held: Action | None = None  # D-pad button currently down
         self._last = 0
+        self._since = 0
 
     @property
     def active(self) -> bool:
-        return max(abs(self._axes[0]), abs(self._axes[1])) >= STICK_DEADZONE
+        tilted = max(abs(self._axes[0]), abs(self._axes[1])) >= STICK_DEADZONE
+        return tilted or self._held is not None
 
     def move(self, axis: int, value: float) -> None:
         if axis in (0, 1):
             self._axes[axis] = value
 
-    def due(self, now: int) -> list[Event]:
+    def hold(self, action: Action | None, now: int = 0) -> None:
+        """A D-pad button went down (its first step was already sent) or came up."""
+        self._held = action
+        if action is not None:
+            self._last = self._since = now
+
+    def _direction(self) -> Action | None:
+        if self._held is not None:
+            return self._held
         x, y = self._axes
         if not self.active:
-            self._last = 0
+            return None
+        if abs(x) > abs(y):
+            return Action.RIGHT if x > 0 else Action.LEFT
+        return Action.DOWN if y > 0 else Action.UP
+
+    def due(self, now: int) -> list[Event]:
+        direction = self._direction()
+        if direction is None:
+            self._last = self._since = 0
             return []
-        if self._last and now - self._last < STICK_REPEAT_MS:
+        if not self._since:
+            self._since = now
+        waited = now - self._last
+        if self._last and waited < (
+            REPEAT_FAST_MS if now - self._since >= REPEAT_DELAY_MS else REPEAT_DELAY_MS
+        ):
             return []
         self._last = now
-        if abs(x) > abs(y):
-            return [Event(Action.RIGHT if x > 0 else Action.LEFT)]
-        return [Event(Action.DOWN if y > 0 else Action.UP)]
+        return [Event(direction)]
+
+
+_DIRECTIONS = (Action.UP, Action.DOWN, Action.LEFT, Action.RIGHT)
 
 
 def _clipboard_text(pygame: Any) -> str:
@@ -427,7 +457,15 @@ def _translate(
             pygame.CONTROLLER_BUTTON_LEFTSHOULDER: Action.PAGE_UP,
             pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: Action.PAGE_DOWN,
         }
-        return [Event(buttons[raw.button])] if raw.button in buttons else []
+        if raw.button not in buttons:
+            return []
+        action = buttons[raw.button]
+        if action in _DIRECTIONS:
+            stick.hold(action, pygame.time.get_ticks())
+        return [Event(action)]
+    if raw.type == pygame.CONTROLLERBUTTONUP:
+        stick.hold(None)
+        return []
     if raw.type == pygame.CONTROLLERAXISMOTION:
         axes = {pygame.CONTROLLER_AXIS_LEFTX: 0, pygame.CONTROLLER_AXIS_LEFTY: 1}
         if raw.axis in axes:
@@ -1127,6 +1165,7 @@ def _measurer(font: UiFont) -> Any:
     return lambda text: font.size(text)[0]
 
 
+_TONE_COLOR = {"ok": t.OK, "warn": t.WARN, "error": t.ERROR}
 _STATUS_STYLE = {
     "ok": ("check", t.OK),
     "warn": ("warn", t.WARN),
@@ -1140,6 +1179,7 @@ def _draw_log(pygame: Any, surface: Any, fonts: _Fonts, state: ActionScreen, are
     font = fonts.log
     line_h = font.linesize
     visible = max(1, inner.height // line_h)
+    state.page = visible
     lines, widest = layout_blocks(list(state.lines)[-300:], _measurer(font), inner.width - 12)
     if not lines:
         lines = layout_blocks([Text("Starting...")], _measurer(font), inner.width)[0]
@@ -1161,6 +1201,21 @@ def _draw_log(pygame: Any, surface: Any, fonts: _Fonts, state: ActionScreen, are
             surface.fill(t.ACCENT, (inner.x, y + line_h // 2 - 2, 14, 4))
             title = font.render(line.text, t.ACCENT)
             surface.blit(title, (inner.x + 26, y))
+        elif line.kind == "record":
+            dot = pixel.icon_surface(pygame, "dot", 3, _TONE_COLOR.get(line.tone, t.FAINT))
+            surface.blit(dot, (inner.x + 4, y + (line_h - dot.get_height()) // 2))
+            surface.blit(font.render(line.text, t.TEXT), (inner.x + STATUS_INDENT, y))
+        elif line.kind == "fields":
+            x = inner.x + STATUS_INDENT
+            for label, value, tone in zip(
+                line.cells[::2], line.cells[1::2], line.tones[1::2], strict=True
+            ):
+                label_img = font.render(label, t.FAINT)
+                surface.blit(label_img, (x, y))
+                x += label_img.get_width() + 10
+                value_img = font.render(value, _TONE_COLOR.get(tone, t.MUTED))
+                surface.blit(value_img, (x, y))
+                x += value_img.get_width() + FIELD_GAP
         elif line.kind in _STATUS_STYLE:
             icon, tone = _STATUS_STYLE[line.kind]
             glyph = pixel.icon_surface(pygame, icon, 3, tone)

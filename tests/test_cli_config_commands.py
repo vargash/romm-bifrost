@@ -546,3 +546,10 @@ def test_config_set_rejects_unknown_key(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == EXIT_CONFIG_ERROR
+
+
+def test_systemd_time_drops_weekday_and_seconds() -> None:
+    from bifrost.cli import _systemd_time
+
+    assert _systemd_time("Fri 2026-12-11 10:34:56 CET") == "2026-12-11 10:34"
+    assert _systemd_time("n/a") == "n/a"
