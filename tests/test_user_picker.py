@@ -9,7 +9,7 @@ import pytest
 from bifrost.api.client import RommApiClient
 from bifrost.avatars import avatar_file, refresh_avatar
 from bifrost.config import AppConfig, EmudeckConfig, RommConfig, save_config
-from bifrost.gui.catalog import user_tiles
+from bifrost.gui.catalog import user_cards
 from bifrost.outbox import outbox_root, switch_profile
 from bifrost.profile_store import (
     ProfileCredentials,
@@ -40,17 +40,54 @@ def config_path(tmp_path: Path) -> Path:
     return path
 
 
-def test_tiles_mark_the_active_user_and_queued_saves(config_path: Path) -> None:
+def test_cards_mark_the_active_user_and_queued_saves(config_path: Path) -> None:
     queued = outbox_root(config_path, "luca") / "retroarch/saves/Mario.sav"
     queued.parent.mkdir(parents=True)
     queued.write_bytes(b"x")
 
-    tiles = {tile.key: tile for tile in user_tiles(config_path)}
+    cards = {card.key: card for card in user_cards(config_path)}
 
-    assert list(tiles) == ["anna", "luca"]
-    assert tiles["anna"].description == "Playing now"
-    assert tiles["luca"].description == "1 saves waiting"
-    assert tiles["luca"].avatar is None
+    assert list(cards) == ["anna", "luca"]
+    assert cards["anna"].playing and cards["anna"].queued == 0
+    assert not cards["luca"].playing and cards["luca"].queued == 1
+    assert cards["luca"].picture is None
+
+
+def test_picker_moves_over_users_then_actions_and_opens_the_focused_one() -> None:
+    from bifrost.gui.inputs import Action, Event
+    from bifrost.gui.picker import PickerAction, PickerScreen, UserCard
+
+    users = (UserCard("a", "a"), UserCard("b", "b", playing=True), UserCard("c", "c"))
+    actions = (PickerAction("add", "Add user", "plus"), PickerAction("off", "Power off", "power"))
+    picker = PickerScreen(users, actions)
+
+    assert (picker.row, picker.index) == (0, 1)  # starts on the user playing
+    for action in (Action.LEFT, Action.LEFT, Action.RIGHT):  # clamps at the ends
+        picker.handle(Event(action))
+    assert picker.index == 1
+    picker.handle(Event(Action.DOWN))
+    picker.handle(Event(Action.RIGHT))
+    picker.handle(Event(Action.CONFIRM))
+    assert picker.opened == "off"
+    picker.handle(Event(Action.UP))
+    assert (picker.row, picker.index) == (0, 1)
+    picker.opened = None
+    picker.handle(Event(Action.ACCEPT))
+    assert picker.opened == "b"
+    picker.handle(Event(Action.BACK))
+    assert picker.done
+    picker.focus(3)  # by position in drawing order: users first, then actions
+    assert (picker.row, picker.index) == (1, 0)
+
+
+def test_picker_without_actions_ignores_down() -> None:
+    from bifrost.gui.inputs import Action, Event
+    from bifrost.gui.picker import PickerScreen, UserCard
+
+    picker = PickerScreen((UserCard("a", "a"),))
+    picker.handle(Event(Action.DOWN))
+
+    assert picker.row == 0
 
 
 def test_switch_without_sending_only_moves_files_locally(config_path: Path, tmp_path: Path) -> None:
@@ -125,7 +162,7 @@ def test_refresh_avatar_keeps_the_stored_one_when_romm_is_down(
     assert stored.read_bytes() == PNG
 
 
-def test_picker_renders_with_and_without_pictures(
+def test_picker_renders_with_pictures_actions_and_more_users_than_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pygame = pytest.importorskip("pygame")
@@ -133,25 +170,29 @@ def test_picker_renders_with_and_without_pictures(
     pygame.init()
     try:
         from bifrost.gui import app
-        from bifrost.gui.home import HomeScreen, Tile
+        from bifrost.gui.picker import PickerAction, PickerScreen, UserCard
 
         picture = tmp_path / "avatar"
         picture.write_bytes(PNG)
-        picker = HomeScreen(
-            (Tile("anna", "anna", "Playing now", avatar=picture), Tile("luca", "luca", "")),
-            columns=3,
-            title="Who's playing?",
+        users = (UserCard("anna", "anna", True, 0, picture),) + tuple(
+            UserCard(f"u{i}", f"user{i}", queued=i) for i in range(6)
         )
+        actions = (PickerAction("off", "Power off", "power", "danger"),)
         surface = pygame.display.set_mode((1280, 720))
         fonts = app._Fonts(
+            app.UiFont(pygame, 64),
             app.UiFont(pygame, 38),
             app.UiFont(pygame, 28),
             app.UiFont(pygame, 22),
             app.UiFont(pygame, 22, monospace=True),
         )
-        layout = app._Layout()
-        app._draw(pygame, surface, fonts, picker, layout)
-        assert len(layout.tiles) == 2
+        picker = PickerScreen(users, actions)
+        for index in (0, 6):
+            picker.focus(index)
+            layout = app._Layout()
+            app._draw(pygame, surface, fonts, picker, layout)
+            assert len(layout.tiles) == len(users) + len(actions)  # one hit area for each
+        assert picker.last_user == 6
     finally:
         pygame.quit()
 

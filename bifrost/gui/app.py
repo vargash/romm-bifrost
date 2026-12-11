@@ -10,22 +10,23 @@ from typing import Any
 
 from bifrost.config import AppConfig, save_config
 from bifrost.errors import BifrostError
+from bifrost.gui import pixel, widgets
 from bifrost.gui import theme as t
 from bifrost.gui.actions_screen import ActionScreen, Command
 from bifrost.gui.blocks import Text
-from bifrost.gui.catalog import build_screens, user_tiles
-from bifrost.gui.home import HomeScreen, Tile
+from bifrost.gui.catalog import build_screens, user_cards
+from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
 from bifrost.gui.logview import layout_blocks, shorten, wrap
 from bifrost.gui.osk import OnScreenKeyboard
+from bifrost.gui.picker import PickerAction, PickerScreen
 from bifrost.gui.runner import CommandRunner, cli_argv
 from bifrost.gui.schema import display_text
 from bifrost.gui.settings_screen import SettingsScreen
 from bifrost.gui.table_screen import TableScreen
 from bifrost.outbox import switch_profile
-from bifrost.profile_store import active_profile
 
-Screen = HomeScreen | SettingsScreen | ActionScreen
+Screen = HomeScreen | SettingsScreen | ActionScreen | PickerScreen
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")  # no banner on import
 
@@ -42,6 +43,7 @@ FALLBACK_FONTS = "notosanscjksc,notosanscjk,notosanssc,wenquanyi,droidsansfallba
 # Footer hints per context: (button badge, what it does). Keyboard equivalents follow the dot.
 _HINTS: dict[str, list[tuple[str, str]]] = {
     "home": [("A", "Open · Enter"), ("B", "Quit · Esc")],
+    "picker": [("A", "Choose · Enter"), ("B", "Back · Esc")],
     "sections": [("A", "Open · Enter"), ("B", "Home · Esc")],
     "rows": [("A", "Change · Enter"), ("<  >", "Adjust"), ("B", "Back · Esc")],
     "edit": [("A", "Key · Enter"), ("Start", "Save · Enter"), ("B", "Cancel · Esc")],
@@ -100,6 +102,7 @@ class UiFont:
 
 @dataclass
 class _Fonts:
+    display: UiFont  # big names on the picker
     title: UiFont
     body: UiFont
     note: UiFont
@@ -139,7 +142,7 @@ def run(
     home = HomeScreen()
     settings = SettingsScreen(config, save)
     screens = build_screens(start)
-    picker = HomeScreen(title="Who's playing?", columns=3)
+    picker = PickerScreen(())
     active: Screen = home
     previous: Screen = home  # where the settings screen returns to
     pygame.init()
@@ -154,6 +157,7 @@ def run(
     except pygame.error:
         pass
     fonts = _Fonts(
+        UiFont(pygame, t.DISPLAY_SIZE),
         UiFont(pygame, t.TITLE_SIZE),
         UiFont(pygame, t.BODY_SIZE),
         UiFont(pygame, t.NOTE_SIZE),
@@ -177,12 +181,8 @@ def run(
             settings.restrict(target.partition(":")[2] or None)
             active = settings
         elif target == "users":
-            tiles = user_tiles(config_path)
-            playing = active_profile(config_path)
-            if power_off_tile:
-                tiles += (Tile(POWER_OFF, "Power off", "Shut down this device"),)
-            picker = HomeScreen(tiles, columns=3, title="Who's playing?")
-            picker.focus(next((i for i, t_ in enumerate(tiles) if t_.key == playing), 0))
+            actions = (PickerAction(POWER_OFF, "Power off", "power", "danger"),)
+            picker = PickerScreen(user_cards(config_path), actions if power_off_tile else ())
             active = picker
         else:
             active = screens[target]
@@ -404,7 +404,7 @@ def _mouse(pygame: Any, raw: Any, state: Screen, layout: _Layout) -> list[Event]
     click = raw.type == pygame.MOUSEBUTTONDOWN
     if click and raw.button != 1:
         return [Event(Action.BACK)] if raw.button == 3 else []
-    if isinstance(state, HomeScreen):
+    if isinstance(state, (HomeScreen, PickerScreen)):
         for index, rect in enumerate(layout.tiles):
             if rect.collidepoint(raw.pos):
                 state.focus(index)
@@ -458,12 +458,17 @@ def _draw(
     state: Screen,
     layout: _Layout,
 ) -> None:
-    surface.fill(t.BG)
+    widgets.backdrop(pygame, surface)
     if isinstance(state, ActionScreen):
         _draw_actions(pygame, surface, fonts, state, layout)
         return
+    if isinstance(state, PickerScreen):
+        _draw_header(pygame, surface, fonts, "Users", state.notice, t.WARN)
+        _draw_picker(pygame, surface, fonts, state, layout)
+        _draw_footer(pygame, surface, fonts, _HINTS["picker"])
+        return
     if isinstance(state, HomeScreen):
-        _draw_header(pygame, surface, fonts, state.title, state.notice, t.OK)
+        _draw_header(pygame, surface, fonts, "Home", state.notice, t.OK)
         _draw_home(pygame, surface, fonts, state, layout)
         _draw_footer(pygame, surface, fonts, _HINTS["home"])
         return
@@ -480,19 +485,20 @@ def _draw_header(
     pygame: Any, surface: Any, fonts: _Fonts, crumb: str, status: str, status_color: t.Color
 ) -> None:
     width = surface.get_width()
+    body_h = t.HEADER_H - t.BRIDGE_H
     pygame.draw.rect(surface, t.SURFACE, pygame.Rect(0, 0, width, t.HEADER_H))
-    pygame.draw.line(surface, t.BORDER, (0, t.HEADER_H), (width, t.HEADER_H))
-    brand = fonts.title.render("Bifrost", t.TEXT)
-    y = (t.HEADER_H - brand.get_height()) // 2
-    surface.blit(brand, (t.MARGIN, y))
-    x = t.MARGIN + brand.get_width() + t.GAP * 2
-    pygame.draw.line(surface, t.BORDER, (x - t.GAP, 18), (x - t.GAP, t.HEADER_H - 18))
+    widgets.bridge(pygame, surface, body_h)
+    scale = 3
+    x = t.MARGIN
+    x += widgets.wordmark(pygame, surface, x, (body_h - pixel.text_height(scale)) // 2, scale)
+    x += t.GAP * 2
+    pygame.draw.rect(surface, t.BORDER, pygame.Rect(x, 22, 2, body_h - 44))
+    x += t.GAP * 2
     label = fonts.body.render(crumb, t.MUTED)
-    surface.blit(label, (x, (t.HEADER_H - label.get_height()) // 2))
+    surface.blit(label, (x, (body_h - label.get_height()) // 2))
     if status:
         tag = fonts.note.render(status, status_color)
-        tag_y = (t.HEADER_H - tag.get_height()) // 2
-        surface.blit(tag, (width - t.MARGIN - tag.get_width(), tag_y))
+        surface.blit(tag, (width - t.MARGIN - tag.get_width(), (body_h - tag.get_height()) // 2))
 
 
 def _draw_footer(
@@ -533,66 +539,122 @@ def _draw_home(
         height - t.HEADER_H - t.FOOTER_H - 2 * t.MARGIN,
     )
     cols = state.columns
-    tile_w = (area.width - t.GAP * (cols - 1)) // cols
-    tile_h = 170
+    gap = t.GAP * 2
+    tile_w = (area.width - gap * (cols - 1)) // cols
+    tile_h = 188
     for index, tile in enumerate(state.tiles):
         row, col = divmod(index, cols)
         rect = pygame.Rect(
-            area.x + col * (tile_w + t.GAP), area.y + row * (tile_h + t.GAP), tile_w, tile_h
+            area.x + col * (tile_w + gap), area.y + row * (tile_h + gap), tile_w, tile_h
         )
         layout.tiles.append(rect)
         focused = index == state.index
-        pygame.draw.rect(
-            surface, t.SURFACE_HI if focused else t.SURFACE, rect, border_radius=t.RADIUS
-        )
-        pygame.draw.rect(
+        band = t.BRIDGE[index % len(t.BRIDGE)] if tile.enabled else t.FAINT
+        widgets.panel(
+            pygame,
             surface,
-            t.ACCENT if focused else t.BORDER,
             rect,
-            width=3 if focused else 1,
-            border_radius=t.RADIUS,
+            fill=t.SURFACE_HI if focused else t.SURFACE,
+            border=t.ACCENT if focused else t.BORDER,
         )
+        if focused:
+            widgets.focus_ring(pygame, surface, rect)
+        surface.fill(band, (rect.x + 24, rect.y + 24, 28, 4))  # the tile's colour on the bridge
+        number = pixel.text_surface(pygame, f"{index + 1:02d}", 2, t.FAINT)
+        surface.blit(number, (rect.right - number.get_width() - 24, rect.y + 20))
         label_color = t.TEXT if tile.enabled else t.FAINT
-        left = rect.x + 22
-        if tile.avatar is not None or state.title != "Home":
-            left += _draw_avatar(pygame, surface, fonts, tile, rect) + 16
-        label = _fit_end(fonts.title, tile.label, rect.right - 16 - left)
-        surface.blit(fonts.title.render(label, label_color), (left, rect.y + 20))
-        note = _fit_end(fonts.note, tile.description, rect.right - 16 - left)
+        label = _fit_end(fonts.title, tile.label, rect.width - 48)
+        surface.blit(fonts.title.render(label, label_color), (rect.x + 24, rect.y + 52))
+        note = _fit_end(fonts.note, tile.description, rect.width - 48)
         note_color = t.MUTED if tile.enabled else t.FAINT
-        surface.blit(fonts.note.render(note, note_color), (left, rect.y + 84))
+        surface.blit(fonts.note.render(note, note_color), (rect.x + 24, rect.y + 112))
         if not tile.enabled:
-            soon = fonts.note.render("Coming soon", t.FAINT)
-            surface.blit(soon, (rect.x + 22, rect.bottom - soon.get_height() - 14))
+            widgets.caption(
+                pygame, surface, "COMING SOON", rect.x + 24, rect.bottom - 34, t.FAINT
+            )
 
 
-_AVATARS: dict[Path, Any] = {}
+def _draw_picker(
+    pygame: Any, surface: Any, fonts: _Fonts, state: PickerScreen, layout: _Layout
+) -> None:
+    width, height = surface.get_size()
+    top, bottom = t.HEADER_H, height - t.FOOTER_H
+    card_w, card_h, gap = 280, 340, 24
+    action_h = 60
+    per_row = max(1, (width - 2 * t.MARGIN + gap) // (card_w + gap))
+    count = len(state.users)
+    first = 0
+    if count > per_row:
+        first = min(max(0, state.last_user - per_row // 2), count - per_row)
+    visible = state.users[first : first + per_row]
 
+    caption_h = pixel.text_height(4)
+    block_h = caption_h + 36 + card_h + (action_h + 36 if state.actions else 0)
+    y = top + max(t.MARGIN, (bottom - top - block_h) // 2)
 
-def _draw_avatar(pygame: Any, surface: Any, fonts: _Fonts, tile: Any, rect: Any) -> int:
-    """A square picture (or the user's initial when there is none); returns its width."""
-    size = rect.height - 44
-    box = pygame.Rect(rect.x + 22, rect.y + 22, size, size)
-    image = _load_avatar(pygame, tile.avatar, size) if tile.avatar is not None else None
-    if image is not None:
-        surface.blit(image, box)
-    else:
-        pygame.draw.rect(surface, t.ACCENT_DIM, box, border_radius=t.RADIUS)
-        initial = fonts.title.render(tile.label[:1].upper(), t.TEXT)
-        surface.blit(initial, initial.get_rect(center=box.center))
-    pygame.draw.rect(surface, t.BORDER, box, width=1, border_radius=t.RADIUS)
-    return int(size)
+    title = pixel.text_surface(pygame, "Who's playing?", 4, t.TEXT)
+    surface.blit(title, ((width - title.get_width()) // 2, y))
+    pygame.draw.rect(
+        surface, t.ACCENT, pygame.Rect((width - 64) // 2, y + caption_h + 12, 64, 4)
+    )
+    y += caption_h + 36
 
+    total_w = len(visible) * card_w + max(0, len(visible) - 1) * gap
+    x0 = (width - total_w) // 2
+    hidden = pygame.Rect(-10, -10, 0, 0)
+    layout.tiles.extend(hidden for _ in range(first))
+    for offset, user in enumerate(visible):
+        rect = pygame.Rect(x0 + offset * (card_w + gap), y, card_w, card_h)
+        layout.tiles.append(rect)
+        focused = state.row == 0 and first + offset == state.index
+        widgets.panel(
+            pygame,
+            surface,
+            rect,
+            fill=t.SURFACE_HI if focused else t.SURFACE,
+            border=t.ACCENT if focused else t.BORDER,
+            border_width=1,
+        )
+        if focused:
+            widgets.focus_ring(pygame, surface, rect)
+        picture = pygame.Rect(0, 0, 168, 168)
+        picture.midtop = (rect.centerx, rect.y + 32)
+        widgets.avatar(pygame, surface, fonts, picture, user.name, user.picture)
+        name = _fit_end(fonts.title, user.name, rect.width - 32)
+        label = fonts.title.render(name, t.TEXT)
+        surface.blit(label, label.get_rect(midtop=(rect.centerx, picture.bottom + 24)))
+        note_y = picture.bottom + 24 + label.get_height() + 10
+        if user.playing:
+            note, color = "Playing now", t.OK
+        elif user.queued:
+            note, color = f"{user.queued} saves waiting", t.WARN
+        else:
+            note, color = "", t.MUTED
+        if note:
+            note_w = widgets.tag(pygame, surface, fonts.note, note, 0, -999, color)
+            widgets.tag(
+                pygame, surface, fonts.note, note, rect.centerx - note_w // 2, note_y, color
+            )
+    layout.tiles.extend(hidden for _ in range(count - first - len(visible)))
 
-def _load_avatar(pygame: Any, path: Path, size: int) -> Any:
-    key = path
-    if key not in _AVATARS:
-        try:
-            image = pygame.image.load(str(path)).convert_alpha()
-            _AVATARS[key] = pygame.transform.smoothscale(image, (size, size))
-        except (pygame.error, OSError):
-            _AVATARS[key] = None  # unreadable picture: fall back to the initial
-    return _AVATARS[key]
+    if state.actions:
+        y += card_h + 36
+        button_w, button_gap = 240, 16
+        row_w = len(state.actions) * button_w + (len(state.actions) - 1) * button_gap
+        bx = (width - row_w) // 2
+        for index, item in enumerate(state.actions):
+            rect = pygame.Rect(bx + index * (button_w + button_gap), y, button_w, action_h)
+            layout.tiles.append(rect)
+            widgets.button(
+                pygame,
+                surface,
+                fonts.body,
+                rect,
+                item.label,
+                item.icon,
+                item.role,
+                state.row == 1 and index == state.index,
+            )
 
 
 def _draw_settings(

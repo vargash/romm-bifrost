@@ -7,7 +7,7 @@ from pathlib import Path
 
 from bifrost.avatars import avatar_file
 from bifrost.gui.actions_screen import ActionScreen, Command, Link, Runner
-from bifrost.gui.home import Tile
+from bifrost.gui.picker import UserCard
 from bifrost.outbox import outbox_root, queued_files
 from bifrost.profile_store import active_profile, selectable_profiles
 
@@ -146,14 +146,16 @@ def build_screens(start: Start) -> dict[str, ActionScreen]:
     }
 
 
-def user_tiles(config_path: Path) -> tuple[Tile, ...]:
-    """One tile per user, the one playing marked; rebuilt each time the picker opens."""
+def user_cards(config_path: Path) -> tuple[UserCard, ...]:
+    """One card per user, the one playing marked; rebuilt each time the picker opens."""
     active = active_profile(config_path)
-    tiles = []
-    for name in selectable_profiles(config_path):
-        notes = ["Playing now"] if name == active else []
-        queued = len(queued_files(outbox_root(config_path, name)))
-        if queued:
-            notes.append(f"{queued} saves waiting")
-        tiles.append(Tile(name, name, ", ".join(notes), avatar=avatar_file(config_path, name)))
-    return tuple(tiles)
+    return tuple(
+        UserCard(
+            name,
+            name,
+            playing=name == active,
+            queued=len(queued_files(outbox_root(config_path, name))),
+            picture=avatar_file(config_path, name),
+        )
+        for name in selectable_profiles(config_path)
+    )
