@@ -53,7 +53,7 @@ Ideas for running Bifrost on a machine that is used as a living-room console, sh
 
 ### Session layer: user picker, hotkeys, overlay
 
-> Started: the GUI has a Users tile and `bifrost gui --pick-user`: tiles with each user's RomM picture, choosing one switches and (with the flag) closes the window. Still missing: running it before the frontend from the session start script, repeating it after quit/resume/idle, and the QR enrolment screen.
+> Started: the GUI has a Users tile and a "Who's playing?" picker with each user's RomM picture. `bifrost session start [--with-power-off]` shows it before the frontend (exit 10 = Power off chosen). Still missing: installing it in the session script of a handheld/mini PC, repeating it after quit/resume/idle, and the QR enrolment screen.
 
 - **User picker before the frontend.** A small full-screen program, driven by the controller, runs from the session start script before ES-DE. There is no default user: the frontend starts only after a choice. It runs again after the frontend quits, after resume from suspend and after an idle timeout. This replaces an ES-DE custom system for switching, which is optional and so lets the default win.
 - **Hotkey daemon.** Reads controllers from evdev independently of the emulator in front. A chord opens a menu of generic actions: close the game, pause and resume (`SIGSTOP`/`SIGCONT`), switch user (with the forced push), volume, system info.

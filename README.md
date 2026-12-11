@@ -167,7 +167,22 @@ how many saves each user has queued.
 The GUI has a **Users** tile and `bifrost gui --pick-user`: one tile per user, with their RomM profile picture
 (or their initial), the one playing marked. Choosing a tile switches user at once; with `--pick-user` the window
 then closes, ready to be shown before the frontend. Pictures are downloaded with each user's own login when the
-profile is created, once a day by `save sync`, or on demand with `bifrost profile avatars`. Directory-based saves (e.g. PS2 memory card folders) are not moved.
+profile is created, once a day by `save sync`, or on demand with `bifrost profile avatars`.
+
+### Asking who is playing before the frontend
+
+`bifrost session start` shows that screen full screen and returns once a user is chosen, so a session script
+can run it just before ES-DE. It does nothing (exit 0) when there is only one user, no display or no pygame,
+and any failure exits 0 as well: it can never keep the frontend from starting. With `--with-power-off` the
+screen also has a **Power off** tile; choosing it exits with code 10 and leaves the shutdown to the script:
+
+```sh
+bifrost session start --with-power-off
+[ $? -eq 10 ] && exec systemctl poweroff
+# ... start the frontend as usual
+```
+
+On a desktop, run it from a launcher or autostart entry before the frontend, without `--with-power-off`. Directory-based saves (e.g. PS2 memory card folders) are not moved.
 
 ---
 

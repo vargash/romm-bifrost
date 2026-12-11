@@ -14,7 +14,7 @@ from bifrost.gui import theme as t
 from bifrost.gui.actions_screen import ActionScreen, Command
 from bifrost.gui.blocks import Text
 from bifrost.gui.catalog import build_screens, user_tiles
-from bifrost.gui.home import HomeScreen
+from bifrost.gui.home import HomeScreen, Tile
 from bifrost.gui.inputs import Action, Event
 from bifrost.gui.logview import layout_blocks, shorten, wrap
 from bifrost.gui.osk import OnScreenKeyboard
@@ -23,6 +23,7 @@ from bifrost.gui.schema import display_text
 from bifrost.gui.settings_screen import SettingsScreen
 from bifrost.gui.table_screen import TableScreen
 from bifrost.outbox import switch_profile
+from bifrost.profile_store import active_profile
 
 Screen = HomeScreen | SettingsScreen | ActionScreen
 
@@ -105,14 +106,26 @@ class _Fonts:
     log: UiFont  # monospace when the system has one, so command tables line up
 
 
+POWER_OFF = "poweroff"
+
+
 def run(
-    config: AppConfig, config_path: Path, *, fullscreen: bool = False, pick_user: bool = False
-) -> None:
+    config: AppConfig,
+    config_path: Path,
+    *,
+    fullscreen: bool = False,
+    pick_user: bool = False,
+    power_off_tile: bool = False,
+) -> str | None:
     """Open the window and block until the user quits.
 
     pick_user opens straight on the "Who's playing?" screen and quits as soon as a
     user is chosen (or the screen is left): a prompt to show before ES-DE starts.
+    power_off_tile adds a "Power off" tile there; choosing it quits and returns
+    ``POWER_OFF`` so the caller can shut the device down.
     """
+    outcome: str | None = None
+
     import pygame
     from pygame._sdl2 import controller
 
@@ -164,29 +177,38 @@ def run(
             settings.restrict(target.partition(":")[2] or None)
             active = settings
         elif target == "users":
-            picker = HomeScreen(user_tiles(config_path), columns=3, title="Who's playing?")
+            tiles = user_tiles(config_path)
+            playing = active_profile(config_path)
+            if power_off_tile:
+                tiles += (Tile(POWER_OFF, "Power off", "Shut down this device"),)
+            picker = HomeScreen(tiles, columns=3, title="Who's playing?")
+            picker.focus(next((i for i, t_ in enumerate(tiles) if t_.key == playing), 0))
             active = picker
         else:
             active = screens[target]
 
     def choose_user(name: str) -> None:
         """Switch to ``name`` (saves are parked/restored locally; sending is left to a sync)."""
-        nonlocal active
+        nonlocal active, outcome
         picker.opened = None
+        if name == POWER_OFF:
+            outcome = POWER_OFF
+            home.done = True
+            return
         try:
             result = switch_profile(config_path, name, send=False)
         except BifrostError as exc:
-            home.notice = f"Could not switch to {name}: {exc}"
-        else:
-            home.notice = f"Playing as {name}"
-            if result.parked.parked:  # the previous user's queue goes out in the background
-                subprocess.Popen(
-                    cli_argv(("save", "sync", "--apply"), config_path),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
+            picker.notice = f"Could not switch to {name}: {exc}"
+            return  # stay on the picker so the reason is read and another user can be chosen
+        home.notice = f"Playing as {name}"
+        if result.parked.parked:  # the previous user's queue goes out in the background
+            subprocess.Popen(
+                cli_argv(("save", "sync", "--apply"), config_path),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         active = home
         if pick_user:
             home.done = True
@@ -256,6 +278,7 @@ def run(
     for screen in screens.values():
         screen.shutdown()
     pygame.quit()
+    return outcome
 
 
 class _Layout:
