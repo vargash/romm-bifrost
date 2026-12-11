@@ -22,6 +22,7 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeRemainingColumn
 
 from bifrost import __version__ as _bifrost_version
+from bifrost.activity import announce_playing, clear_playing
 from bifrost.api.client import RommApiClient, exchange_pairing_code
 from bifrost.api.models import DeviceCreatePayload, DeviceUpdatePayload, RomSummary
 from bifrost.cache import BifrostCache, merge_by_id
@@ -1706,6 +1707,9 @@ def save_sync(
                 if apply and on_event is None:
                     _abort_on_preflight(run_save_api_preflight(config, client), console)
 
+                if on_event in _ESDE_EVENT_UPLOAD_ONLY:
+                    clear_playing(client, (device_id or config.romm.device_id).strip())
+
                 preview = build_save_sync_preview(
                     config,
                     client,
@@ -1714,6 +1718,14 @@ def save_sync(
                     force_resync=resync,
                     session_start=session_start,
                 )
+
+                if on_event == "game-start":
+                    announce_playing(
+                        client,
+                        (device_id or config.romm.device_id).strip(),
+                        effective_filters,
+                        list(preview.rom_index.values()),
+                    )
 
                 # Event-based direction filtering
                 if on_event in _ESDE_EVENT_DOWNLOAD_ONLY:

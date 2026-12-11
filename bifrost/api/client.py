@@ -855,6 +855,16 @@ class RommApiClient:
             json=payload.model_dump(mode="python", exclude_none=True),
         )
 
+    def send_activity_heartbeat(self, rom_id: int, device_id: str) -> None:
+        """POST /api/activity/heartbeat: show this device as playing ``rom_id`` in RomM."""
+        self._request(
+            "POST", "/api/activity/heartbeat", json={"rom_id": rom_id, "device_id": device_id}
+        )
+
+    def clear_activity(self, device_id: str) -> None:
+        """DELETE /api/activity/heartbeat: stop showing this device as playing."""
+        self._request("DELETE", "/api/activity/heartbeat", params={"device_id": device_id})
+
     def list_saves(
         self,
         device_id: str | None = None,
