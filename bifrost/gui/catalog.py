@@ -8,8 +8,9 @@ from pathlib import Path
 from bifrost.avatars import avatar_file
 from bifrost.gui.actions_screen import ActionScreen, Command, Link, Runner
 from bifrost.gui.picker import UserCard
+from bifrost.gui.users_screen import UserRow
 from bifrost.outbox import outbox_root, queued_files
-from bifrost.profile_store import active_profile, selectable_profiles
+from bifrost.profile_store import active_profile, list_profiles, selectable_profiles
 
 Start = Callable[[Command], Runner]
 
@@ -156,6 +157,22 @@ def user_cards(config_path: Path) -> tuple[UserCard, ...]:
             playing=name == active,
             queued=len(queued_files(outbox_root(config_path, name))),
             picture=avatar_file(config_path, name),
+        )
+        for name in selectable_profiles(config_path)
+    )
+
+
+def user_rows(config_path: Path) -> tuple[UserRow, ...]:
+    """The users as list rows for the management screen."""
+    active = active_profile(config_path)
+    stored = set(list_profiles(config_path))
+    return tuple(
+        UserRow(
+            name,
+            picture=avatar_file(config_path, name),
+            queued=len(queued_files(outbox_root(config_path, name))),
+            playing=name == active,
+            legacy=name not in stored,
         )
         for name in selectable_profiles(config_path)
     )

@@ -8,13 +8,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from bifrost import add_user
 from bifrost.config import AppConfig, save_config
+from bifrost.device_auth import qr_matrix
 from bifrost.errors import BifrostError
 from bifrost.gui import pixel, widgets
 from bifrost.gui import theme as t
 from bifrost.gui.actions_screen import ActionScreen, Command
 from bifrost.gui.blocks import Text
-from bifrost.gui.catalog import build_screens, user_cards
+from bifrost.gui.catalog import build_screens, user_cards, user_rows
 from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
 from bifrost.gui.logview import layout_blocks, shorten, wrap
@@ -24,9 +26,13 @@ from bifrost.gui.runner import CommandRunner, cli_argv
 from bifrost.gui.schema import display_text
 from bifrost.gui.settings_screen import SettingsScreen
 from bifrost.gui.table_screen import TableScreen
+from bifrost.gui.users_screen import AddUserScreen, ManageUsersScreen
 from bifrost.outbox import switch_profile
+from bifrost.users import remove_user
 
-Screen = HomeScreen | SettingsScreen | ActionScreen | PickerScreen
+Screen = (
+    HomeScreen | SettingsScreen | ActionScreen | PickerScreen | AddUserScreen | ManageUsersScreen
+)
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")  # no banner on import
 
@@ -44,6 +50,10 @@ FALLBACK_FONTS = "notosanscjksc,notosanscjk,notosanssc,wenquanyi,droidsansfallba
 _HINTS: dict[str, list[tuple[str, str]]] = {
     "home": [("A", "Open · Enter"), ("B", "Quit · Esc")],
     "picker": [("A", "Choose · Enter"), ("B", "Back · Esc")],
+    "add_user": [("B", "Cancel · Esc")],
+    "add_user_end": [("A", "Continue · Enter")],
+    "manage_users": [("A", "Remove · Enter"), ("B", "Back · Esc")],
+    "manage_dialog": [("< >", "Choose"), ("A", "Select · Enter"), ("B", "Cancel · Esc")],
     "sections": [("A", "Open · Enter"), ("B", "Home · Esc")],
     "rows": [("A", "Change · Enter"), ("<  >", "Adjust"), ("B", "Back · Esc")],
     "edit": [("A", "Key · Enter"), ("Start", "Save · Enter"), ("B", "Cancel · Esc")],
@@ -110,6 +120,8 @@ class _Fonts:
 
 
 POWER_OFF = "poweroff"
+ADD_USER = "add_user"
+MANAGE_USERS = "manage_users"
 
 
 def run(
@@ -174,6 +186,16 @@ def run(
     for index in range(controller.get_count()):
         open_controller(index)
 
+    def open_picker() -> None:
+        nonlocal active, picker
+        actions = [PickerAction(ADD_USER, "Add user", "plus", "primary")]
+        if not pick_user:
+            actions.append(PickerAction(MANAGE_USERS, "Manage users", "user"))
+        if power_off_tile:
+            actions.append(PickerAction(POWER_OFF, "Power off", "power", "danger"))
+        picker = PickerScreen(user_cards(config_path), tuple(actions))
+        active = picker
+
     def go(target: str, origin: Screen) -> None:
         nonlocal active, previous, picker
         previous = origin
@@ -181,9 +203,18 @@ def run(
             settings.restrict(target.partition(":")[2] or None)
             active = settings
         elif target == "users":
-            actions = (PickerAction(POWER_OFF, "Power off", "power", "danger"),)
-            picker = PickerScreen(user_cards(config_path), actions if power_off_tile else ())
-            active = picker
+            open_picker()
+        elif target == "add_user":
+            active = AddUserScreen(
+                lambda: add_user.begin(config),
+                lambda request, cancel: add_user.finish(config_path, config, request, cancel),
+                qr_matrix,
+            )
+        elif target == "manage_users":
+            active = ManageUsersScreen(
+                lambda: user_rows(config_path),
+                lambda name, discard: remove_user(config_path, name, discard_saves=discard),
+            )
         else:
             active = screens[target]
 
@@ -191,6 +222,9 @@ def run(
         """Switch to ``name`` (saves are parked/restored locally; sending is left to a sync)."""
         nonlocal active, outcome
         picker.opened = None
+        if name in (ADD_USER, MANAGE_USERS):
+            go(name, picker)
+            return
         if name == POWER_OFF:
             outcome = POWER_OFF
             home.done = True
@@ -224,6 +258,9 @@ def run(
                 active = home
                 if pick_user:
                     home.done = True
+        elif isinstance(active, (AddUserScreen, ManageUsersScreen)):
+            if active.done:
+                open_picker()  # shows the users again, with any change
         elif isinstance(active, HomeScreen):
             if active.opened:
                 target, active.opened = active.opened, None
@@ -253,11 +290,11 @@ def run(
             pygame.display.flip()
             dirty = False
         # Sleep until something happens; poll quickly only while the stick is tilted.
-        busy = isinstance(active, ActionScreen) and active.busy
+        busy = isinstance(active, (ActionScreen, AddUserScreen, ManageUsersScreen)) and active.busy
         timeout = STICK_POLL_MS if stick.active else LOG_POLL_MS if busy else 0
         events = [pygame.event.wait(timeout)]
         events += pygame.event.get()
-        if isinstance(active, ActionScreen) and active.tick():
+        if isinstance(active, (ActionScreen, AddUserScreen, ManageUsersScreen)) and active.tick():
             dirty = True
         for raw in events:
             if raw.type == pygame.NOEVENT:
@@ -275,6 +312,8 @@ def run(
         for event in stick.due(pygame.time.get_ticks()):
             dispatch(event)
             dirty = True
+    if isinstance(active, AddUserScreen):
+        active.shutdown()
     for screen in screens.values():
         screen.shutdown()
     pygame.quit()
@@ -410,6 +449,14 @@ def _mouse(pygame: Any, raw: Any, state: Screen, layout: _Layout) -> list[Event]
                 state.focus(index)
                 return [Event(Action.ACCEPT)] if click else []
         return []
+    if isinstance(state, ManageUsersScreen):
+        for index, rect in layout.rows:
+            if rect.collidepoint(raw.pos):
+                state.focus(index)
+                return [Event(Action.ACCEPT)] if click else []
+        return []
+    if isinstance(state, AddUserScreen):
+        return []
     if isinstance(state, ActionScreen):
         if state.table is not None:
             table = state.table
@@ -462,6 +509,17 @@ def _draw(
     if isinstance(state, ActionScreen):
         _draw_actions(pygame, surface, fonts, state, layout)
         return
+    if isinstance(state, AddUserScreen):
+        _draw_header(pygame, surface, fonts, "Users / Add user", "", t.MUTED)
+        _draw_add_user(pygame, surface, fonts, state)
+        _draw_footer(pygame, surface, fonts, _HINTS["add_user" if state.busy else "add_user_end"])
+        return
+    if isinstance(state, ManageUsersScreen):
+        _draw_header(pygame, surface, fonts, "Users / Manage", "", t.MUTED)
+        _draw_manage(pygame, surface, fonts, state, layout)
+        dialog = state.state in ("confirm", "unsent")
+        _draw_footer(pygame, surface, fonts, _HINTS["manage_dialog" if dialog else "manage_users"])
+        return
     if isinstance(state, PickerScreen):
         _draw_header(pygame, surface, fonts, "Users", state.notice, t.WARN)
         _draw_picker(pygame, surface, fonts, state, layout)
@@ -501,9 +559,7 @@ def _draw_header(
         surface.blit(tag, (width - t.MARGIN - tag.get_width(), (body_h - tag.get_height()) // 2))
 
 
-def _draw_footer(
-    pygame: Any, surface: Any, fonts: _Fonts, hints: list[tuple[str, str]]
-) -> None:
+def _draw_footer(pygame: Any, surface: Any, fonts: _Fonts, hints: list[tuple[str, str]]) -> None:
     width, height = surface.get_size()
     top = height - t.FOOTER_H
     pygame.draw.rect(surface, t.SURFACE, pygame.Rect(0, top, width, t.FOOTER_H))
@@ -569,9 +625,7 @@ def _draw_home(
         note_color = t.MUTED if tile.enabled else t.FAINT
         surface.blit(fonts.note.render(note, note_color), (rect.x + 24, rect.y + 112))
         if not tile.enabled:
-            widgets.caption(
-                pygame, surface, "COMING SOON", rect.x + 24, rect.bottom - 34, t.FAINT
-            )
+            widgets.caption(pygame, surface, "COMING SOON", rect.x + 24, rect.bottom - 34, t.FAINT)
 
 
 def _draw_picker(
@@ -594,9 +648,7 @@ def _draw_picker(
 
     title = pixel.text_surface(pygame, "Who's playing?", 4, t.TEXT)
     surface.blit(title, ((width - title.get_width()) // 2, y))
-    pygame.draw.rect(
-        surface, t.ACCENT, pygame.Rect((width - 64) // 2, y + caption_h + 12, 64, 4)
-    )
+    pygame.draw.rect(surface, t.ACCENT, pygame.Rect((width - 64) // 2, y + caption_h + 12, 64, 4))
     y += caption_h + 36
 
     total_w = len(visible) * card_w + max(0, len(visible) - 1) * gap
@@ -655,6 +707,180 @@ def _draw_picker(
                 item.role,
                 state.row == 1 and index == state.index,
             )
+
+
+def _draw_add_user(pygame: Any, surface: Any, fonts: _Fonts, state: AddUserScreen) -> None:
+    width, height = surface.get_size()
+    top, bottom = t.HEADER_H, height - t.FOOTER_H
+    if state.state in ("done", "failed") or state.request is None:
+        if state.state == "done" and state.added is not None:
+            icon, tone, head = "check", t.OK, f"{state.added.name} is ready"
+            line = "Login replaced." if state.added.replaced else "Pick them on the next screen."
+        elif state.state == "failed":
+            icon, tone, head, line = "warn", t.ERROR, "Could not add the user", state.message
+        else:
+            icon, tone, head, line = "dot", t.ACCENT, "Asking RomM", "One moment"
+        glyph = pixel.icon_surface(pygame, icon, 8, tone)
+        surface.blit(glyph, glyph.get_rect(center=(width // 2, top + 150)))
+        title = fonts.title.render(head, t.TEXT)
+        surface.blit(title, title.get_rect(center=(width // 2, top + 250)))
+        text = fonts.body.render(_fit_end(fonts.body, line, width - 4 * t.MARGIN), t.MUTED)
+        surface.blit(text, text.get_rect(center=(width // 2, top + 310)))
+        return
+    request = state.request
+    area = pygame.Rect(0, top, width, bottom - top)
+    side = area.height - 2 * t.MARGIN
+    matrix = state.matrix
+    qr_rect = pygame.Rect(t.MARGIN * 2, area.y + t.MARGIN, side, side)
+    if matrix:
+        n = len(matrix)
+        quiet = 4  # modules of light border, as QR readers expect
+        cell = max(1, side // (n + 2 * quiet))
+        size = cell * (n + 2 * quiet)
+        qr_rect = pygame.Rect(qr_rect.x, area.centery - size // 2, size, size)
+        widgets.panel(pygame, surface, qr_rect.inflate(16, 16), fill=(255, 255, 255), border=None)
+        for y, row in enumerate(matrix):
+            for x, dark in enumerate(row):
+                if dark:
+                    pygame.draw.rect(
+                        surface,
+                        (10, 12, 20),
+                        (
+                            qr_rect.x + (x + quiet) * cell,
+                            qr_rect.y + (y + quiet) * cell,
+                            cell,
+                            cell,
+                        ),
+                    )
+    left = qr_rect.right + t.MARGIN * 2
+    room = width - left - t.MARGIN * 2
+    lines = [
+        (fonts.title, "Approve on your phone", t.TEXT),
+        (fonts.note, "Scan the code, sign in to RomM and approve.", t.MUTED),
+    ]
+    y = area.y + 90
+    for font, text, color in lines:
+        surface.blit(font.render(_fit_end(font, text, room), color), (left, y))
+        y += font.linesize + 14
+    y += 18
+    widgets.caption(pygame, surface, "OR OPEN", left, y, t.FAINT)
+    y += 34
+    for text in (request.verification_url,):
+        surface.blit(fonts.body.render(_fit_end(fonts.body, text, room), t.ACCENT), (left, y))
+        y += fonts.body.linesize + 18
+    widgets.caption(pygame, surface, "AND ENTER THE CODE", left, y, t.FAINT)
+    y += 34
+    code = pixel.text_surface(pygame, request.user_code.upper(), 6, t.TEXT)
+    surface.blit(code, (left, y))
+    y += code.get_height() + 30
+    minutes, seconds = divmod(state.seconds_left, 60)
+    surface.blit(
+        fonts.note.render(f"Waiting... expires in {minutes}:{seconds:02d}", t.MUTED), (left, y)
+    )
+
+
+def _draw_manage(
+    pygame: Any, surface: Any, fonts: _Fonts, state: ManageUsersScreen, layout: _Layout
+) -> None:
+    width, height = surface.get_size()
+    row_h = 92
+    area = pygame.Rect(
+        t.MARGIN * 2,
+        t.HEADER_H + t.MARGIN,
+        width - 4 * t.MARGIN,
+        height - t.HEADER_H - t.FOOTER_H - 2 * t.MARGIN - 36,
+    )
+    per_page = max(1, area.height // (row_h + t.GAP))
+    first = min(max(0, state.index - per_page + 1), max(0, len(state.rows) - per_page))
+    modal = state.state != "list"
+    for slot, row in enumerate(state.rows[first : first + per_page]):
+        index = first + slot
+        rect = pygame.Rect(area.x, area.y + slot * (row_h + t.GAP), area.width, row_h)
+        layout.rows.append((index, rect))
+        focused = index == state.index and not modal
+        widgets.panel(
+            pygame,
+            surface,
+            rect,
+            fill=t.SURFACE_HI if focused else t.SURFACE,
+            border=t.ACCENT if focused else t.BORDER,
+            border_width=2 if focused else 1,
+        )
+        widgets.avatar(
+            pygame,
+            surface,
+            fonts,
+            pygame.Rect(rect.x + 16, rect.y + 12, 68, 68),
+            row.name,
+            row.picture,
+            cut=8,
+        )
+        name = fonts.body.render(row.name, t.TEXT)
+        surface.blit(name, (rect.x + 104, rect.y + 14))
+        x = rect.x + 104
+        if row.playing:
+            x += widgets.tag(pygame, surface, fonts.note, "Playing now", x, rect.y + 54, t.OK) + 24
+        if row.queued:
+            widgets.tag(
+                pygame, surface, fonts.note, f"{row.queued} saves waiting", x, rect.y + 54, t.WARN
+            )
+        label = "Remove" if not row.locked else "Locked"
+        tone = t.ERROR if not row.locked else t.FAINT
+        text = fonts.note.render(label, tone)
+        surface.blit(
+            text, (rect.right - text.get_width() - 24, rect.centery - text.get_height() // 2)
+        )
+    if state.message and state.state in ("list", "result"):
+        note = fonts.note.render(_fit_end(fonts.note, state.message, area.width), t.WARN)
+        surface.blit(note, (area.x, area.bottom + 8))
+    if state.state == "confirm":
+        _draw_choice_dialog(
+            pygame,
+            surface,
+            fonts,
+            f"Remove {state.target}?",
+            [
+                "Their saved games are sent to RomM first,",
+                "their RomM login is revoked and the profile is deleted.",
+            ],
+            ("Cancel", "Remove"),
+            state.choice,
+        )
+    elif state.state == "unsent":
+        reason = f"({state.message})" if state.message else ""
+        _draw_choice_dialog(
+            pygame,
+            surface,
+            fonts,
+            "Saves could not be sent",
+            [
+                f"{state.unsent} file(s) of {state.target} still waiting {reason}".strip(),
+                "Remove anyway and throw them away?",
+            ],
+            ("Cancel", "Remove anyway"),
+            state.choice,
+        )
+    elif state.state == "working":
+        _draw_dialog(
+            pygame, surface, fonts, "Removing", ["Sending saves and revoking the login..."], [], 200
+        )
+
+
+def _draw_choice_dialog(
+    pygame: Any,
+    surface: Any,
+    fonts: _Fonts,
+    title: str,
+    body: list[str],
+    labels: tuple[str, str],
+    choice: int,
+) -> None:
+    """A dialog with a safe button (left, preselected) and a destructive one (right)."""
+    panel = _draw_dialog(pygame, surface, fonts, title, body, [], 300)
+    for index, (label, role) in enumerate(zip(labels, ("neutral", "danger"), strict=True)):
+        rect = pygame.Rect(0, 0, 270, 60)
+        rect.bottomleft = (panel.x + 28 + index * 290, panel.bottom - 24)
+        widgets.button(pygame, surface, fonts.body, rect, label, None, role, index == choice)
 
 
 def _draw_settings(
@@ -753,9 +979,13 @@ def _draw_actions(
         _draw_table_view(pygame, surface, fonts, state.table, layout)
         return
     if running:
-        _draw_log(pygame, surface, fonts, state, pygame.Rect(
-            t.MARGIN, top, width - 2 * t.MARGIN, height - t.FOOTER_H - t.MARGIN - top
-        ))
+        _draw_log(
+            pygame,
+            surface,
+            fonts,
+            state,
+            pygame.Rect(t.MARGIN, top, width - 2 * t.MARGIN, height - t.FOOTER_H - t.MARGIN - top),
+        )
         if prompt is not None:
             _draw_prompt(pygame, surface, fonts, state, layout)
         return
@@ -781,8 +1011,14 @@ def _draw_actions(
         note_y = rect.y + 12 + fonts.body.linesize
         surface.blit(fonts.note.render(note, t.MUTED), (rect.x + 16, note_y))
     if total > visible:
-        _scrollbar(pygame, surface, pygame.Rect(area.right + 6, area.y, 6, area.height),
-                   visible, total, first)
+        _scrollbar(
+            pygame,
+            surface,
+            pygame.Rect(area.right + 6, area.y, 6, area.height),
+            visible,
+            total,
+            first,
+        )
     if state.mode == "confirm" and command is not None:
         _draw_confirm(pygame, surface, fonts, command.label, command.description)
 

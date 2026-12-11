@@ -179,3 +179,39 @@ def render_qr(url: str) -> str | None:
     buffer = io.StringIO()
     segno.make(url, error="m").terminal(out=buffer, compact=True)
     return buffer.getvalue()
+
+
+def _mac_address() -> str | None:
+    """The primary NIC's MAC address, or None when only a random value is available."""
+    import uuid
+
+    node = uuid.getnode()
+    if node >> 40 & 1:  # multicast bit set: a random fallback, not a real MAC
+        return None
+    return ":".join(f"{(node >> (8 * i)) & 0xFF:02x}" for i in range(5, -1, -1))
+
+
+def begin_authorization(base_url: str) -> DeviceAuthRequest:
+    """Ask RomM for a code to approve, identifying this machine and this Bifrost."""
+    import platform
+
+    from bifrost import __version__
+
+    hostname = platform.node() or "bifrost"
+    return start_device_authorization(
+        base_url,
+        identifier=_mac_address() or hostname,
+        name=f"Bifrost on {hostname}",
+        client_name="bifrost",
+        platform=platform.system().lower(),
+        client_version=__version__,
+    )
+
+
+def qr_matrix(url: str) -> list[list[bool]] | None:
+    """The QR code of ``url`` as rows of dark/light modules, or None without ``segno``."""
+    try:
+        import segno
+    except ImportError:
+        return None
+    return [[bool(cell) for cell in row] for row in segno.make(url, error="m").matrix]
