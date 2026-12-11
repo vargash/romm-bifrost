@@ -1207,13 +1207,13 @@ def _draw_log(pygame: Any, surface: Any, fonts: _Fonts, state: ActionScreen, are
             surface.blit(font.render(line.text, t.TEXT), (inner.x + STATUS_INDENT, y))
         elif line.kind == "fields":
             x = inner.x + STATUS_INDENT
-            for label, value, tone in zip(
+            for label, value, field_tone in zip(
                 line.cells[::2], line.cells[1::2], line.tones[1::2], strict=True
             ):
                 label_img = font.render(label, t.FAINT)
                 surface.blit(label_img, (x, y))
                 x += label_img.get_width() + 10
-                value_img = font.render(value, _TONE_COLOR.get(tone, t.MUTED))
+                value_img = font.render(value, _TONE_COLOR.get(field_tone, t.MUTED))
                 surface.blit(value_img, (x, y))
                 x += value_img.get_width() + FIELD_GAP
         elif line.kind in _STATUS_STYLE:
