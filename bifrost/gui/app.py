@@ -29,6 +29,7 @@ from bifrost.gui.settings_screen import SettingsScreen
 from bifrost.gui.table_screen import TableScreen
 from bifrost.gui.users_screen import AddUserScreen, ManageUsersScreen
 from bifrost.outbox import switch_profile
+from bifrost.update import pending_update
 from bifrost.users import remove_user
 
 Screen = (
@@ -154,6 +155,8 @@ def run(
         return CommandRunner(cli_argv(args, config_path if command.takes_config else None))
 
     home = HomeScreen()
+    if (latest := pending_update()) is not None:
+        home.notice = f"Update available: {latest} (Maintenance > Install update)"
     settings = SettingsScreen(config, save)
     screens = build_screens(start)
     picker = PickerScreen(())

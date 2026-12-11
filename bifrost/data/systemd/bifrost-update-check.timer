@@ -1,0 +1,11 @@
+[Unit]
+Description=Bifrost update check timer — once after every boot
+Documentation=https://github.com/vargash/romm-bifrost
+
+[Timer]
+# Let the network settle; no repeat, one check per boot
+OnBootSec=3min
+Unit=bifrost-update-check.service
+
+[Install]
+WantedBy=timers.target

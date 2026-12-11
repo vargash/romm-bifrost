@@ -521,6 +521,38 @@ def gui(ctx: click.Context, fullscreen: bool, pick_user: bool, config_path: Path
 EXIT_POWER_OFF = 10  # 'session start': the user chose "Power off" in the picker
 
 
+@main.command(
+    name="update",
+    help="Check GitHub for a newer release; with --apply, install it (rolls back on failure).",
+)
+@click.option("--apply", is_flag=True, help="Install the latest release if it is newer.")
+def update(apply: bool) -> None:
+    from bifrost.update import UpdateError, apply_update, check_for_update
+
+    console = make_console()
+    try:
+        if apply:
+            version = apply_update(lambda line: console.print(escape(line)))
+            if version:
+                console.print(
+                    f"[green]Updated to {escape(version)}.[/green] "
+                    "Restart Bifrost windows to use the new version."
+                )
+            raise SystemExit(EXIT_OK)
+        release = check_for_update()
+    except UpdateError as exc:
+        console.print(f"[red]Update:[/red] {escape(str(exc))}")
+        raise SystemExit(EXIT_API_ERROR) from exc
+    if release is None:
+        console.print(f"[green]Up to date[/green] ({_bifrost_version})")
+    else:
+        console.print(f"[yellow]Update available:[/yellow] {_bifrost_version} -> {release.version}")
+        for line in release.notes.strip().splitlines()[:12]:
+            console.print(f"  {escape(line)}")
+        console.print("Install it with: [cyan]bifrost update --apply[/cyan]")
+    raise SystemExit(EXIT_OK)
+
+
 @main.group(name="session", help="Steps to run around the frontend (e.g. from the session script).")
 def session_group() -> None:
     """Session command group."""
@@ -3209,6 +3241,8 @@ def watch_saves(config_path: Path | None) -> None:
 # ---------------------------------------------------------------------------
 
 _UNIT_FILES = [
+    "bifrost-update-check.service",
+    "bifrost-update-check.timer",
     "bifrost-sync.service",
     "bifrost-sync.timer",
     "bifrost-save-sync.service",
@@ -3216,7 +3250,7 @@ _UNIT_FILES = [
     "bifrost-save-watch.service",
 ]
 
-_TIMERS = ["bifrost-sync.timer", "bifrost-save-sync.timer"]
+_TIMERS = ["bifrost-update-check.timer", "bifrost-sync.timer", "bifrost-save-sync.timer"]
 _PERSISTENT_SERVICES = ["bifrost-save-watch.service"]
 
 

@@ -72,6 +72,19 @@ To update an existing installation without re-running the wizard:
 ./install-deck.sh --update
 ```
 
+Once a version with in-app updates is installed, no SSH is needed: a systemd timer runs
+`bifrost update` three minutes after every boot and records whether a newer release exists
+(the GUI home screen shows it). You can also check by hand and install:
+
+```bash
+bifrost update            # check GitHub for a newer release
+bifrost update --apply    # download, verify SHA256SUMS, install, migrate config, restart units
+```
+
+The GUI offers the same under Maintenance > Check for updates / Install update. If any step
+after the install fails, the previous wheel (kept in `~/.local/share/bifrost/wheels`) is
+reinstalled automatically. Only pipx installs update this way; a development checkout refuses.
+
 To uninstall:
 
 ```bash
