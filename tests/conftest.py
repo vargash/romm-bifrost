@@ -23,3 +23,10 @@ def isolate_cache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_avatar_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
     """The CLI fetches profile pictures best-effort; tests must not reach for a network."""
     monkeypatch.setattr("bifrost.cli.refresh_avatar", lambda *args, **kwargs: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_token_revocation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Removing a user revokes their RomM login; tests must not reach for a network."""
+    monkeypatch.setattr("bifrost.users.revoke_or_owe", lambda *args, **kwargs: True)
+    monkeypatch.setattr("bifrost.cli.pay_owed", lambda *args, **kwargs: (0, 0))

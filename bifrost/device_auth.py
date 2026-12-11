@@ -54,6 +54,7 @@ class DeviceAuthResult:
     device_id: str
     scopes: list[str]
     expires_at: str | None
+    token_id: int | None = None  # RomM's id of the token, needed to revoke it later
 
 
 def _post(
@@ -136,6 +137,7 @@ def wait_for_approval(
                         device_id=data["device_id"],
                         scopes=list(data.get("scopes") or []),
                         expires_at=data.get("expires_at"),
+                        token_id=data["id"] if isinstance(data.get("id"), int) else None,
                     )
                 except (ValueError, KeyError, TypeError) as exc:
                     raise ApiError("Unexpected response from /api/auth/device/token") from exc
