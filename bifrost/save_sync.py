@@ -287,7 +287,7 @@ def _build_remote_rom_index(remote_roms: list[RomSummary]) -> dict[str, RomSumma
     return index
 
 
-def _resolve_target_rom_ids(
+def resolve_target_rom_ids(
     file_filters: list[str] | None,
     remote_roms: list[RomSummary],
 ) -> frozenset[int] | None:
@@ -762,7 +762,7 @@ def build_save_sync_preview(
 
     remote_roms = with_game_files(config, client, client.list_roms())
     remote_rom_index = _build_remote_rom_index(remote_roms)
-    target_rom_ids = _resolve_target_rom_ids(file_filters, remote_roms)
+    target_rom_ids = resolve_target_rom_ids(file_filters, remote_roms)
 
     # Detect orphan saves: this device uploaded them (origin_device_id matches) but
     # DeviceSyncSchema was never created, so GET /api/saves?device_id=X excludes them.
@@ -1018,7 +1018,7 @@ def execute_save_sync_preview(
         # file_filters resolved to known rom_id(s) via the ROM catalog — match on
         # that instead of op.file_name, which may not textually contain the local
         # ROM stem (server-side canonical naming, stripped slot suffix, cross-core
-        # naming). See _resolve_target_rom_ids.
+        # naming). See resolve_target_rom_ids.
         selected_ops = [op for op in preview.operations if op.rom_id in preview.target_rom_ids]
     else:
         selected_ops = [

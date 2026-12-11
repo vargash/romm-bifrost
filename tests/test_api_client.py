@@ -168,3 +168,51 @@ def test_upload_state_file_sends_device_id(tmp_path: Path, state_id: int | None)
 def test_api_error_endpoint_missing(status: int, body: str, missing: bool) -> None:
     exc = ApiError(f"RomM API request failed: {status} {body}", http_status=status)
     assert exc.endpoint_missing is missing
+
+
+def test_get_rom_uses_lightweight_endpoint() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/roms/7/simple"
+        return httpx.Response(200, json={"id": 7, "files": [{"file_name": "Disc 1.chd"}]})
+
+    client = RommApiClient(make_config(), transport=httpx.MockTransport(handler))
+    assert client.get_rom(7)["files"][0]["file_name"] == "Disc 1.chd"
+    client.close()
+
+
+def _session(session_id: int, initiated_at: str) -> dict:
+    return {
+        "id": session_id,
+        "device_id": "dev-1",
+        "user_id": 1,
+        "status": "completed",
+        "initiated_at": initiated_at,
+        "operations_planned": 2,
+        "operations_completed": 2,
+        "operations_failed": 0,
+        "created_at": initiated_at,
+        "updated_at": initiated_at,
+    }
+
+
+def test_last_sync_session_picks_newest_regardless_of_order() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/sync/sessions"
+        assert request.url.params["device_id"] == "dev-1"
+        return httpx.Response(
+            200,
+            json=[_session(1, "2026-12-01T10:00:00"), _session(2, "2026-12-09T10:00:00")],
+        )
+
+    client = RommApiClient(make_config(), transport=httpx.MockTransport(handler))
+    last = client.last_sync_session("dev-1")
+    assert last is not None and last.id == 2
+    client.close()
+
+
+def test_last_sync_session_none_when_empty() -> None:
+    client = RommApiClient(
+        make_config(), transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[]))
+    )
+    assert client.last_sync_session("dev-1") is None
+    client.close()

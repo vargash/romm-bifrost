@@ -33,6 +33,7 @@ ESDE_PRESERVED_TAGS = {
 BIFROST_OWNED_TAGS = {
     "path",
     "name",
+    "sortname",
     "desc",
     "developer",
     "publisher",
@@ -346,6 +347,7 @@ def _build_game_element(rom: dict[str, Any]) -> ET.Element | None:
     fields: dict[str, str | None] = {
         "path": path_value,
         "name": _pick_text(rom, "name", "fs_name"),
+        "sortname": _pick_text_from_sources(rom, ("gamelist_metadata",), "sort_name"),
         "desc": _pick_text(rom, "summary", "description"),
         "developer": developer,
         "publisher": publisher,

@@ -22,6 +22,12 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeRemainingColumn
 
 from bifrost import __version__ as _bifrost_version
+from bifrost.activity import (
+    announce_playing,
+    clear_playing,
+    run_keepalive,
+    start_keepalive,
+)
 from bifrost.api.client import RommApiClient, exchange_pairing_code
 from bifrost.api.models import DeviceCreatePayload, DeviceUpdatePayload, RomSummary
 from bifrost.cache import BifrostCache, merge_by_id
@@ -875,6 +881,17 @@ def config_list_core_mappings(config_path: Path | None) -> None:
     raise SystemExit(EXIT_OK)
 
 
+@main.command(name="activity-keepalive", hidden=True)
+@config_path_option
+@click.option("--rom-id", type=int, required=True)
+def activity_keepalive(config_path: Path | None, rom_id: int) -> None:
+    """Internal: keep the "now playing" heartbeat alive; started by the game-start hook."""
+    config, _ = load_config_or_exit(make_console(), config_path)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
+        run_keepalive(client, rom_id, config.romm.device_id)
+
+
 @main.command(help="Check RomM API connectivity and basic library endpoints.")
 @config_path_option
 def status(config_path: Path | None) -> None:
@@ -1706,6 +1723,9 @@ def save_sync(
                 if apply and on_event is None:
                     _abort_on_preflight(run_save_api_preflight(config, client), console)
 
+                if on_event in _ESDE_EVENT_UPLOAD_ONLY:
+                    clear_playing(client, (device_id or config.romm.device_id).strip())
+
                 preview = build_save_sync_preview(
                     config,
                     client,
@@ -1714,6 +1734,17 @@ def save_sync(
                     force_resync=resync,
                     session_start=session_start,
                 )
+
+                if on_event == "game-start":
+                    announced = announce_playing(
+                        client,
+                        (device_id or config.romm.device_id).strip(),
+                        effective_filters,
+                        list(preview.rom_index.values()),
+                        rom_path,
+                    )
+                    if announced is not None:
+                        start_keepalive(announced, resolved_path)
 
                 # Event-based direction filtering
                 if on_event in _ESDE_EVENT_DOWNLOAD_ONLY:
@@ -2579,6 +2610,26 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         _err("Authentication", str(exc))
     except (NetworkError, ApiError) as exc:
         _err("Connectivity", str(exc))
+    else:
+        if config.romm.device_id:
+            try:
+                with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
+                    last = client.last_sync_session(config.romm.device_id)
+            except (AuthenticationError, NetworkError, ApiError) as exc:
+                _warn("Last sync of this device", f"could not read sync history: {exc}")
+            else:
+                if last is None:
+                    _warn("Last sync of this device", "no sync session recorded yet")
+                else:
+                    detail = (
+                        f"{last.initiated_at} — {last.status}, "
+                        f"{last.operations_completed}/{last.operations_planned} done, "
+                        f"{last.operations_failed} failed"
+                    )
+                    if last.operations_failed or last.error_message:
+                        _warn("Last sync of this device", detail + (last.error_message or ""))
+                    else:
+                        _ok("Last sync of this device", detail)
 
     # ── 6. Systemd units ─────────────────────────────────────────────────
     console.print("\n[bold]Systemd units[/bold]")
