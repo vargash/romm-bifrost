@@ -122,6 +122,7 @@ Results so far (2026-12-10/11):
 
 Still to do:
 
+- **ES-DE start-up looks slow (reported 2026-12-11, not measured).** The `startup` hook (`10-bifrost-sync.sh`) runs `timeout 15 bifrost sync --apply --incremental` in the foreground, so ES-DE can wait up to 15 s for it; the other two commands in that script are already in the background. On this CPU the Python start and imports alone take about 3 s (see the hook cost above). To check: time ES-DE's start-up with the hook enabled and disabled; if the foreground sync is the cause, run it in the background too (the gamelist is read at start-up, so a sync that finishes later only shows at the next start, which needs weighing). Also compare with the EmuDeck wrapper's own start-up work on the same machine.
 - N64 in game, Saturn in game, Xbox as an upper bound (expected CPU-bound: one core was pegged in a loading test).
 - One short WiFi confirmation run (cable unplugged) for retries and jitter.
 - Cost of the frontend process while a game runs, with and without pausing it.
