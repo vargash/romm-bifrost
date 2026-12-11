@@ -123,3 +123,56 @@ def test_cli_add_use_list_remove(config_path: Path) -> None:
     runner.invoke(main, ["profile", "use", DEFAULT_PROFILE, *base])
     assert runner.invoke(main, ["profile", "remove", "luca", "--yes", *base]).exit_code == EXIT_OK
     assert list_profiles(config_path) == []
+
+
+def test_default_profile_is_the_fallback_when_nobody_chose(config_path: Path) -> None:
+    from bifrost.profile_store import default_profile, set_default_profile
+
+    save_profile(config_path, "anna", ProfileCredentials("rmm_anna", "dev-a"))
+    save_profile(config_path, "luca", ProfileCredentials("rmm_luca", "dev-l"))
+    assert default_profile(config_path) == DEFAULT_PROFILE  # config.toml keeps the role
+
+    set_default_profile(config_path, "luca")
+    assert active_profile(config_path) == "luca"  # nobody chose: fall back to the default
+    assert load_config(config_path).romm.client_token == "rmm_luca"
+
+    set_active_profile(config_path, "anna")
+    assert active_profile(config_path) == "anna"  # a choice wins over the default
+
+    with pytest.raises(ConfigError):
+        remove_profile(config_path, "luca")  # it is the default
+
+
+def test_config_without_any_login_asks_for_setup(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    save_config(AppConfig(romm=RommConfig(url="http://romm.local")), path)
+
+    with pytest.raises(ConfigError, match="No RomM login"):
+        load_config(path)
+    assert load_config(path, require_login=False).romm.client_token == ""
+
+    save_profile(path, "anna", ProfileCredentials("rmm_anna", "dev-a"))
+    set_active_profile(path, "anna")
+    assert load_config(path).romm.client_token == "rmm_anna"
+
+
+def test_cli_add_first_login_on_a_config_without_one_becomes_default(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    save_config(AppConfig(romm=RommConfig(url="http://romm.local")), path)
+
+    result = CliRunner().invoke(
+        main, ["profile", "add", "anna", "--token", "rmm_anna", "--config", str(path)]
+    )
+
+    assert result.exit_code == EXIT_OK, result.output
+    assert active_profile(path) == "anna"
+    assert load_config(path).romm.client_token == "rmm_anna"
+
+
+def test_profile_name_from_username() -> None:
+    from bifrost.profile_store import profile_name_from_username
+
+    assert profile_name_from_username("Anna Rossi") == "anna-rossi"
+    assert profile_name_from_username("luca_90") == "luca_90"
+    assert profile_name_from_username("???") is None
+    assert profile_name_from_username("default") is None

@@ -24,7 +24,11 @@ class RommConfig(BaseModel):
 
     url: str = Field(description="Base URL of the RomM instance, e.g. http://192.168.1.x:8080.")
     client_token: str = Field(
-        min_length=5, description="RomM API client token (starts with 'rmm_')."
+        default="",
+        description=(
+            "RomM API client token (starts with 'rmm_'). Empty when every login is kept "
+            "in a user profile ('bifrost profile')."
+        ),
     )
     device_id: str = Field(
         default="", description="This device's RomM device id, set by 'bifrost setup'."
@@ -424,8 +428,12 @@ def _parse_config(data: dict[str, Any]) -> AppConfig:
         raise ConfigError(f"Invalid configuration: {exc}") from exc
 
 
-def load_config(path: Path | None = None) -> AppConfig:
-    """Load and validate configuration from TOML file."""
+def load_config(path: Path | None = None, *, require_login: bool = True) -> AppConfig:
+    """Load and validate configuration from TOML file.
+
+    ``require_login=False`` accepts a config with no RomM login yet, for the commands
+    that create one (``profile add``).
+    """
 
 
     config_path = path or default_config_path()
@@ -439,10 +447,16 @@ def load_config(path: Path | None = None) -> AppConfig:
     with config_path.open("rb") as handle:
         data = tomllib.load(handle)
 
-    config = _parse_config(data)
+    config = _overlay_active_profile(_parse_config(data), config_path)
+    if not config.romm.client_token:
+        if not require_login:
+            return config
+        raise ConfigError(
+            "No RomM login configured. Run 'bifrost setup' or 'bifrost profile add <name>'."
+        )
     if not config.romm.client_token.startswith("rmm_"):
         raise ConfigError("romm.client_token must start with 'rmm_'.")
-    return _overlay_active_profile(config, config_path)
+    return config
 
 
 def _overlay_active_profile(config: AppConfig, config_path: Path) -> AppConfig:

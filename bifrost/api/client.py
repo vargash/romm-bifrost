@@ -833,6 +833,12 @@ class RommApiClient:
             raise ApiError(f"Unexpected response type for /api/roms/{rom_id}/simple")
         return data
 
+    def current_username(self) -> str | None:
+        """GET /api/users/me: the RomM username of the token in use (needs ``me.read``)."""
+        data = self._request_json("GET", "/api/users/me")
+        username = data.get("username") if isinstance(data, dict) else None
+        return username if isinstance(username, str) and username else None
+
     def get_device(self, device_id: str) -> dict[str, Any]:
         data = self._request_json("GET", f"/api/devices/{device_id}")
         if not isinstance(data, dict):

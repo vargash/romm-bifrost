@@ -2,10 +2,14 @@
 
 A profile is a folder ``<config dir>/profiles/<name>/`` holding ``profile.toml``
 (``[romm] client_token`` and ``device_id``, mode 600). Paths, mappings and
-library settings stay in the shared ``config.toml``. The implicit profile
-``default`` is whatever ``config.toml`` already holds, so existing installs need
-no migration. The active profile is named in ``<config dir>/profiles/active``;
-without that file, ``default`` is active.
+library settings stay in the shared ``config.toml``.
+
+Two names are tracked: the *active* profile (who is using the machine now,
+``profiles/active``) and the *default* profile (who it falls back to when nobody
+chose, e.g. for the background timers, ``profiles/default_profile``). The first
+profile created by a fresh ``setup`` becomes the default. Installs from before
+profiles keep working: the login still in ``config.toml`` is the implicit
+``default`` profile, and stays the default until ``profile use --default`` says otherwise.
 """
 
 from __future__ import annotations
@@ -21,9 +25,11 @@ import tomli_w
 
 from bifrost.errors import ConfigError, ConfigPermissionError
 
+# The login kept in config.toml by installs from before profiles existed.
 DEFAULT_PROFILE = "default"
 _PROFILES_DIR = "profiles"
 _ACTIVE_FILE = "active"
+_DEFAULT_FILE = "default_profile"
 _PROFILE_FILE = "profile.toml"
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
@@ -64,23 +70,39 @@ def list_profiles(config_path: Path) -> list[str]:
     )
 
 
-def active_profile(config_path: Path) -> str:
-    """Name of the active profile; ``default`` when none is selected or it no longer exists."""
+def _named(config_path: Path, filename: str) -> str | None:
+    """Profile name stored in ``profiles/<filename>``, if it is a profile that exists."""
     try:
-        name = (profiles_dir(config_path) / _ACTIVE_FILE).read_text(encoding="utf-8").strip()
+        name = (profiles_dir(config_path) / filename).read_text(encoding="utf-8").strip()
     except OSError:
-        return DEFAULT_PROFILE
-    if name in list_profiles(config_path):
-        return name
-    return DEFAULT_PROFILE
+        return None
+    return name if name in list_profiles(config_path) else None
 
 
-def set_active_profile(config_path: Path, name: str) -> None:
+def default_profile(config_path: Path) -> str:
+    """The profile used when nobody chose one; ``default`` (config.toml) when none is set."""
+    return _named(config_path, _DEFAULT_FILE) or DEFAULT_PROFILE
+
+
+def active_profile(config_path: Path) -> str:
+    """Name of the active profile, falling back to the default profile."""
+    return _named(config_path, _ACTIVE_FILE) or default_profile(config_path)
+
+
+def _select(config_path: Path, filename: str, name: str) -> None:
     if name != DEFAULT_PROFILE and name not in list_profiles(config_path):
         raise ConfigError(f"Unknown profile {name!r}. Run 'bifrost profile list'.")
     root = profiles_dir(config_path)
     root.mkdir(parents=True, exist_ok=True)
-    _write_private(root / _ACTIVE_FILE, name + "\n")
+    _write_private(root / filename, name + "\n")
+
+
+def set_active_profile(config_path: Path, name: str) -> None:
+    _select(config_path, _ACTIVE_FILE, name)
+
+
+def set_default_profile(config_path: Path, name: str) -> None:
+    _select(config_path, _DEFAULT_FILE, name)
 
 
 def load_profile(config_path: Path, name: str) -> ProfileCredentials:
@@ -130,6 +152,10 @@ def remove_profile(config_path: Path, name: str) -> None:
         raise ConfigError(f"Unknown profile {name!r}.")
     if active_profile(config_path) == name:
         raise ConfigError(f"Profile {name!r} is active. Switch with 'bifrost profile use' first.")
+    if default_profile(config_path) == name:
+        raise ConfigError(
+            f"Profile {name!r} is the default. Pick another with 'bifrost profile use --default'."
+        )
     shutil.rmtree(profile_dir(config_path, name))
 
 
@@ -141,3 +167,9 @@ def _write_private(path: Path, text: str) -> None:
         handle.write(text)
     if os.name == "posix":
         path.chmod(0o600)
+
+
+def profile_name_from_username(username: str) -> str | None:
+    """A valid profile name derived from a RomM username, or None if nothing usable remains."""
+    name = re.sub(r"[^a-z0-9_-]+", "-", username.lower()).strip("-_")[:32].strip("-_")
+    return name if _NAME_RE.fullmatch(name) and name != DEFAULT_PROFILE else None

@@ -688,3 +688,73 @@ def test_setup_device_auth_with_token_returns_config_error(tmp_path: Path) -> No
         ],
     )
     assert result.exit_code == EXIT_CONFIG_ERROR
+
+
+def _patch_httpx(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    original_init = httpx.Client.__init__
+
+    def patched_init(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+
+
+def test_setup_stores_the_login_in_a_profile_named_after_the_romm_user(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from bifrost.profile_store import active_profile, default_profile, load_profile
+
+    config_file = tmp_path / "config.toml"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/heartbeat":
+            return httpx.Response(200, json={"status": "ok"})
+        if request.url.path == "/api/users/me":
+            return httpx.Response(200, json={"username": "Anna"})
+        return httpx.Response(404, json={})
+
+    _patch_httpx(monkeypatch, handler)
+
+    result = CliRunner().invoke(
+        main,
+        [
+            "setup",
+            "--url",
+            "http://romm.local",
+            "--token",
+            "rmm_anna",
+            "--config",
+            str(config_file),
+        ],
+    )
+
+    assert result.exit_code == EXIT_OK, result.output
+    assert "profile 'anna'" in result.output
+    assert load_profile(config_file, "anna").client_token == "rmm_anna"
+    assert active_profile(config_file) == default_profile(config_file) == "anna"
+    assert 'client_token = ""' in config_file.read_text(encoding="utf-8")
+    assert load_config(config_file).romm.client_token == "rmm_anna"
+
+
+def test_setup_keeps_the_login_in_config_when_the_username_is_unknown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config_file = tmp_path / "config.toml"
+    _patch_httpx(
+        monkeypatch,
+        lambda r: (
+            httpx.Response(200, json={"status": "ok"})
+            if r.url.path == "/api/heartbeat"
+            else httpx.Response(403, json={})
+        ),
+    )
+
+    result = CliRunner().invoke(
+        main,
+        ["setup", "--url", "http://romm.local", "--token", "rmm_x1", "--config", str(config_file)],
+    )
+
+    assert result.exit_code == EXIT_OK, result.output
+    assert 'client_token = "rmm_x1"' in config_file.read_text(encoding="utf-8")
+    assert not (tmp_path / "profiles").exists()
