@@ -154,3 +154,58 @@ def test_picker_renders_with_and_without_pictures(
         assert len(layout.tiles) == 2
     finally:
         pygame.quit()
+
+
+def _session(config_path: Path, *args: str) -> Any:
+    from click.testing import CliRunner
+
+    from bifrost.cli import main
+
+    return CliRunner().invoke(main, ["session", "start", "--config", str(config_path), *args])
+
+
+def _fake_picker(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> list[dict[str, Any]]:
+    from bifrost.gui import app
+
+    calls: list[dict[str, Any]] = []
+
+    def run(config: Any, path: Path, **kwargs: Any) -> Any:
+        calls.append(kwargs)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(app, "run", run)
+    monkeypatch.setattr(app, "pygame_available", lambda: True)
+    return calls
+
+
+def test_session_start_shows_the_picker_and_reports_a_power_off(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _fake_picker(monkeypatch, "poweroff")
+
+    result = _session(config_path, "--with-power-off")
+
+    assert result.exit_code == 10
+    assert calls == [{"fullscreen": True, "pick_user": True, "power_off_tile": True}]
+
+
+def test_session_start_exits_zero_after_a_choice(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_picker(monkeypatch, None)
+
+    assert _session(config_path).exit_code == 0
+
+
+def test_session_start_never_blocks_the_frontend(
+    config_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_picker(monkeypatch, RuntimeError("no display"))
+    assert _session(config_path).exit_code == 0  # the picker crashed
+
+    calls = _fake_picker(monkeypatch, None)
+    (config_path.parent / "profiles/luca/profile.toml").unlink()  # one user left
+    assert _session(config_path).exit_code == 0
+    assert calls == []  # nobody to choose from: no screen

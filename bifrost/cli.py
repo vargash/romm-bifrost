@@ -57,6 +57,7 @@ from bifrost.device_auth import (
 from bifrost.errors import (
     ApiError,
     AuthenticationError,
+    BifrostError,
     ConfigError,
     NetworkError,
 )
@@ -488,6 +489,53 @@ def gui(ctx: click.Context, fullscreen: bool, pick_user: bool, config_path: Path
     loaded, resolved_path = load_config_or_exit(console, config_path)
     run(loaded, resolved_path, fullscreen=fullscreen, pick_user=pick_user)
     raise SystemExit(EXIT_OK)
+
+
+EXIT_POWER_OFF = 10  # 'session start': the user chose "Power off" in the picker
+
+
+@main.group(name="session", help="Steps to run around the frontend (e.g. from the session script).")
+def session_group() -> None:
+    """Session command group."""
+
+
+@session_group.command(
+    name="start",
+    help=(
+        "Ask who is playing before the frontend starts. Does nothing when there is one user, "
+        "no display or no pygame, so it can never keep the frontend from starting. "
+        "Exits 10 when 'Power off' was chosen (--with-power-off)."
+    ),
+)
+@click.option("--with-power-off", is_flag=True, help="Offer a Power off tile next to the users.")
+@click.option("--windowed", is_flag=True, help="Do not run fullscreen.")
+@config_path_option
+def session_start(with_power_off: bool, windowed: bool, config_path: Path | None) -> None:
+    resolved_path = config_path or default_config_path()
+    try:
+        users = selectable_profiles(resolved_path)
+        config = load_config(resolved_path)
+    except BifrostError as exc:
+        logging.getLogger("bifrost.cli.session").warning("session start skipped: %s", exc)
+        raise SystemExit(EXIT_OK) from exc
+    if len(users) < 2:
+        raise SystemExit(EXIT_OK)  # nobody to choose: not worth a screen
+    try:
+        from bifrost.gui.app import POWER_OFF, pygame_available, run
+
+        if not pygame_available():
+            raise SystemExit(EXIT_OK)
+        outcome = run(
+            config,
+            resolved_path,
+            fullscreen=not windowed,
+            pick_user=True,
+            power_off_tile=with_power_off,
+        )
+    except Exception as exc:  # noqa: BLE001 - e.g. no display: the frontend must still start
+        logging.getLogger("bifrost.cli.session").warning("session start skipped: %s", exc)
+        raise SystemExit(EXIT_OK) from exc
+    raise SystemExit(EXIT_POWER_OFF if outcome == POWER_OFF else EXIT_OK)
 
 
 _launcher_dir_option = click.option(
