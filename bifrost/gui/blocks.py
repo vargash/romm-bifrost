@@ -19,6 +19,18 @@ class Table:
 
 
 @dataclass(frozen=True)
+class Section:
+    title: str
+
+
+@dataclass(frozen=True)
+class Status:
+    level: str  # "ok" | "warn" | "error"
+    text: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
 class Prompt:
     id: int
     kind: str  # "confirm" | "choice" | "text"
@@ -28,7 +40,7 @@ class Prompt:
     secret: bool = False
 
 
-Block = Text | Table | Prompt
+Block = Text | Table | Section | Status | Prompt
 
 
 def parse_line(line: str) -> Block:
@@ -48,6 +60,12 @@ def parse_line(line: str) -> Block:
                     [str(c) for c in event["columns"]],
                     [[str(c) for c in row] for row in event["rows"]],
                 )
+            if kind == "section":
+                return Section(str(event["title"]))
+            if kind == "status":
+                level = str(event["level"])
+                if level in ("ok", "warn", "error"):
+                    return Status(level, str(event["text"]), str(event.get("detail", "")))
             if kind == "prompt":
                 return Prompt(
                     int(event["id"]),

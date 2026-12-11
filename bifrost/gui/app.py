@@ -20,7 +20,7 @@ from bifrost.gui.blocks import Text
 from bifrost.gui.catalog import build_screens, user_cards, user_rows
 from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
-from bifrost.gui.logview import layout_blocks, shorten, wrap
+from bifrost.gui.logview import STATUS_INDENT, layout_blocks, shorten, wrap
 from bifrost.gui.osk import OnScreenKeyboard
 from bifrost.gui.picker import PickerAction, PickerScreen
 from bifrost.gui.runner import CommandRunner, cli_argv
@@ -1127,9 +1127,15 @@ def _measurer(font: UiFont) -> Any:
     return lambda text: font.size(text)[0]
 
 
+_STATUS_STYLE = {
+    "ok": ("check", t.OK),
+    "warn": ("warn", t.WARN),
+    "error": ("cross", t.ERROR),
+}
+
+
 def _draw_log(pygame: Any, surface: Any, fonts: _Fonts, state: ActionScreen, area: Any) -> None:
-    pygame.draw.rect(surface, t.SURFACE, area, border_radius=t.RADIUS)
-    pygame.draw.rect(surface, t.BORDER, area, width=1, border_radius=t.RADIUS)
+    widgets.panel(pygame, surface, area, raised=False)
     inner = area.inflate(-32, -24)
     font = fonts.log
     line_h = font.linesize
@@ -1144,12 +1150,22 @@ def _draw_log(pygame: Any, surface: Any, fonts: _Fonts, state: ActionScreen, are
     surface.set_clip(inner)
     for position, line in enumerate(lines[max(0, end - visible) : end]):
         y = inner.y + position * line_h
+        indent = STATUS_INDENT if line.indent else 0
         if line.kind == "text":
-            surface.blit(font.render(line.text or " ", t.TEXT), (inner.x, y))
+            surface.blit(font.render(line.text or " ", t.TEXT), (inner.x + indent, y))
         elif line.kind == "title":
             surface.blit(font.render(line.text, t.TEXT), (inner.x - state.pan, y))
         elif line.kind == "note":
-            surface.blit(font.render(line.text, t.MUTED), (inner.x - state.pan, y))
+            surface.blit(font.render(line.text, t.MUTED), (inner.x - state.pan + indent, y))
+        elif line.kind == "section":
+            surface.fill(t.ACCENT, (inner.x, y + line_h // 2 - 2, 14, 4))
+            title = font.render(line.text, t.ACCENT)
+            surface.blit(title, (inner.x + 26, y))
+        elif line.kind in _STATUS_STYLE:
+            icon, tone = _STATUS_STYLE[line.kind]
+            glyph = pixel.icon_surface(pygame, icon, 3, tone)
+            surface.blit(glyph, (inner.x + 4, y + (line_h - glyph.get_height()) // 2))
+            surface.blit(font.render(line.text, t.TEXT), (inner.x + STATUS_INDENT, y))
         elif line.kind in ("head", "row"):
             _draw_table_line(pygame, surface, font, line, inner.x - state.pan, y, line_h)
     surface.set_clip(previous_clip)

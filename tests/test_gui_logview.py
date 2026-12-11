@@ -48,3 +48,28 @@ def test_ragged_rows_are_padded_and_long_cells_shortened() -> None:
     assert len(rows[0].cells) == 2 and rows[0].cells[1] == ""
     assert len(rows[0].cells[0]) <= 48
     assert rows[1].cells == ("1", "2")
+
+
+def test_status_lines_carry_their_level_and_indent_detail() -> None:
+    from bifrost.gui.blocks import Section, parse_line
+
+    assert parse_line('{"type": "section", "title": "Users"}') == Section("Users")
+    assert parse_line('{"type": "status", "level": "bogus", "text": "x"}') == Text(
+        '{"type": "status", "level": "bogus", "text": "x"}'
+    )
+    block = parse_line('{"type": "status", "level": "error", "text": "Mount", "detail": "gone"}')
+
+    lines, _ = layout_blocks([Section("Users"), block], measure, 500)
+
+    assert [(ln.kind, ln.text, ln.indent) for ln in lines] == [
+        ("gap", "", False),
+        ("section", "Users", False),
+        ("error", "Mount", False),
+        ("note", "gone", True),
+    ]
+
+
+def test_newlines_in_text_start_new_lines() -> None:
+    lines, _ = layout_blocks([Text("\nTitle\nbody")], measure, 500)
+
+    assert [ln.text for ln in lines] == ["", "Title", "body"]

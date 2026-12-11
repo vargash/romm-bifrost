@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from bifrost.gui.blocks import Block, Table, Text
+from bifrost.gui.blocks import Block, Section, Status, Table, Text
 
 Measure = Callable[[str], int]  # pixel width of a string in the log font
 CELL_MAX_CHARS = 48
@@ -17,6 +17,7 @@ _NUMERIC = re.compile(r"^[-+]?[\d.,]+%?$")
 
 INLINE_ROWS = 30  # longer tables show this many rows in the log and open in the table browser
 MIN_PREFIX = 12
+STATUS_INDENT = 36  # pixels the status icon takes before the text
 
 
 def common_prefix(values: Iterable[str]) -> str:
@@ -40,12 +41,13 @@ def common_prefix(values: Iterable[str]) -> str:
 
 @dataclass(frozen=True)
 class VLine:
-    kind: Literal["text", "note", "gap", "title", "head", "row"]
+    kind: Literal["text", "note", "gap", "title", "head", "row", "section", "ok", "warn", "error"]
     text: str = ""
     cells: tuple[str, ...] = ()
     widths: tuple[int, ...] = ()  # pixel width of each column
     right: tuple[bool, ...] = ()  # right-align the column (numbers)
     alt: bool = False  # shaded row
+    indent: bool = False  # under a status line: start after its icon
 
 
 def wrap(measure: Measure, text: str, width: int) -> list[str]:
@@ -118,15 +120,26 @@ def _table_lines(measure: Measure, table: Table) -> tuple[list[VLine], int]:
     return lines, sum(widths)
 
 
-def layout_blocks(
-    blocks: Iterable[Block], measure: Measure, width: int
-) -> tuple[list[VLine], int]:
+def layout_blocks(blocks: Iterable[Block], measure: Measure, width: int) -> tuple[list[VLine], int]:
     """Lines for blocks, plus the pixel width of the widest table (for panning)."""
     lines: list[VLine] = []
     widest = 0
     for block in blocks:
         if isinstance(block, Text):
-            lines.extend(VLine("text", text=part) for part in wrap(measure, block.text, width))
+            for row in block.text.split("\n"):  # a newline is not a glyph the font can draw
+                lines.extend(VLine("text", text=part) for part in wrap(measure, row, width))
+        elif isinstance(block, Section):
+            lines.extend([VLine("gap"), VLine("section", text=block.title)])
+        elif isinstance(block, Status):
+            room = width - STATUS_INDENT
+            first, *more = wrap(measure, block.text, room) or [""]
+            lines.append(VLine(block.level, text=first))  # type: ignore[arg-type]
+            lines.extend(VLine("text", text=part, indent=True) for part in more)
+            if block.detail:
+                lines.extend(
+                    VLine("note", text=part, indent=True)
+                    for part in wrap(measure, block.detail, room)
+                )
         elif isinstance(block, Table):
             table_lines, table_width = _table_lines(measure, block)
             lines.extend(table_lines)
