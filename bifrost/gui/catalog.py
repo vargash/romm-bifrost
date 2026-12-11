@@ -145,21 +145,20 @@ def build_screens(start: Start) -> dict[str, ActionScreen]:
 
 
 def users_screen(start: Start, config_path: Path) -> ActionScreen:
-    """Who is playing: one entry per user, built when the screen opens so it is current."""
-    active = active_profile(config_path)
-    entries: list[Command | Link] = []
-    for name in selectable_profiles(config_path):
-        notes = ["playing now"] if name == active else []
-        queued = len(queued_files(outbox_root(config_path, name)))
-        if queued:
-            notes.append(f"{queued} saves waiting to be sent")
-        entries.append(
-            Command(
-                f"{name}",
-                ", ".join(notes) or "Switch to this user",
-                ("profile", "use", name),
-            )
-        )
-    entries.append(Command("Show users", "Users, default and queued saves", ("profile", "list")))
-    return ActionScreen("Users", tuple(entries), start)
+    """Who is playing: one entry per user, rebuilt after every command so it stays current."""
 
+    def entries() -> tuple[Command | Link, ...]:
+        active = active_profile(config_path)
+        users: list[Command | Link] = []
+        for name in selectable_profiles(config_path):
+            notes = ["playing now"] if name == active else []
+            queued = len(queued_files(outbox_root(config_path, name)))
+            if queued:
+                notes.append(f"{queued} saves waiting to be sent")
+            users.append(
+                Command(name, ", ".join(notes) or "Switch to this user", ("profile", "use", name))
+            )
+        users.append(Command("Show users", "Users, default and queued saves", ("profile", "list")))
+        return tuple(users)
+
+    return ActionScreen("Users", entries(), start, refresh=entries)
