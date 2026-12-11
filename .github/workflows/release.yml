@@ -28,9 +28,18 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum *.whl *.tar.gz > SHA256SUMS
 
+      # Hand-written notes live in docs/releases/<tag>.md; the generated list of
+      # pull requests is appended after them. Without that file only the list is used.
+      - name: Find release notes
+        id: notes
+        run: |
+          file="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$file" ]; then echo "path=$file" >> "$GITHUB_OUTPUT"; fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: ${{ steps.notes.outputs.path }}
           generate_release_notes: true
           files: |
             dist/*.whl
