@@ -22,7 +22,12 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeRemainingColumn
 
 from bifrost import __version__ as _bifrost_version
-from bifrost.activity import announce_playing, clear_playing
+from bifrost.activity import (
+    announce_playing,
+    clear_playing,
+    run_keepalive,
+    start_keepalive,
+)
 from bifrost.api.client import RommApiClient, exchange_pairing_code
 from bifrost.api.models import DeviceCreatePayload, DeviceUpdatePayload, RomSummary
 from bifrost.cache import BifrostCache, merge_by_id
@@ -876,6 +881,17 @@ def config_list_core_mappings(config_path: Path | None) -> None:
     raise SystemExit(EXIT_OK)
 
 
+@main.command(name="activity-keepalive", hidden=True)
+@config_path_option
+@click.option("--rom-id", type=int, required=True)
+def activity_keepalive(config_path: Path | None, rom_id: int) -> None:
+    """Internal: keep the "now playing" heartbeat alive; started by the game-start hook."""
+    config, _ = load_config_or_exit(make_console(), config_path)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
+        run_keepalive(client, rom_id, config.romm.device_id)
+
+
 @main.command(help="Check RomM API connectivity and basic library endpoints.")
 @config_path_option
 def status(config_path: Path | None) -> None:
@@ -1720,13 +1736,15 @@ def save_sync(
                 )
 
                 if on_event == "game-start":
-                    announce_playing(
+                    announced = announce_playing(
                         client,
                         (device_id or config.romm.device_id).strip(),
                         effective_filters,
                         list(preview.rom_index.values()),
                         rom_path,
                     )
+                    if announced is not None:
+                        start_keepalive(announced, resolved_path)
 
                 # Event-based direction filtering
                 if on_event in _ESDE_EVENT_DOWNLOAD_ONLY:

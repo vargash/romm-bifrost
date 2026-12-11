@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import httpx
 
-from bifrost.activity import announce_playing, clear_playing
+from bifrost import activity
+from bifrost.activity import announce_playing, clear_playing, run_keepalive
 from bifrost.api.client import RommApiClient
 from bifrost.api.models import PlatformSummary, RomSummary
 from bifrost.config import AppConfig, CacheConfig, RommConfig
@@ -38,7 +42,7 @@ ROMS = [
 
 def test_announce_sends_heartbeat_for_matching_rom() -> None:
     client = RecordingClient()
-    announce_playing(client, "dev-1", ["Zelda"], ROMS)
+    assert announce_playing(client, "dev-1", ["Zelda"], ROMS) == 2
     assert client.calls == [("heartbeat", 2, "dev-1")]
 
 
@@ -89,3 +93,53 @@ def test_client_activity_requests() -> None:
     assert seen[0][0] == "POST"
     assert b'"rom_id":5' in seen[0][2].replace(b" ", b"")
     assert seen[1][:2] == ("DELETE", "device_id=dev-1")
+
+
+def test_keepalive_repeats_until_pid_file_changes(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    pid_file.write_text(str(os.getpid()))
+    client = RecordingClient()
+    ticks = iter(range(100))
+
+    def sleep(_: float) -> None:
+        if len(client.calls) == 2:  # the game ended: someone removed our pid
+            pid_file.unlink()
+
+    run_keepalive(
+        client,
+        7,
+        "dev-1",
+        interval=30,
+        sleep=sleep,
+        monotonic=lambda: float(next(ticks)),
+        pid_file=pid_file,
+    )
+    assert client.calls == [("heartbeat", 7, "dev-1")] * 2
+
+
+def test_keepalive_survives_heartbeat_errors_and_has_a_time_limit(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    pid_file.write_text(str(os.getpid()))
+    client = RecordingClient(fail=True)
+    ticks = iter([0.0, 1.0, 2.0, 99.0])
+    run_keepalive(
+        client,
+        7,
+        "dev-1",
+        interval=30,
+        max_seconds=10,
+        sleep=lambda _: None,
+        monotonic=lambda: next(ticks),
+        pid_file=pid_file,
+    )
+    assert len(client.calls) == 2
+
+
+def test_stop_keepalive_ignores_a_recycled_pid(monkeypatch, tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    pid_file.write_text(str(os.getpid()))  # this test process is not a keep-alive
+    killed: list[int] = []
+    monkeypatch.setattr(activity, "_PID_FILE", pid_file)
+    monkeypatch.setattr(activity.os, "kill", lambda pid, sig: killed.append(pid))
+    activity.stop_keepalive()
+    assert killed == [] and not pid_file.exists()
