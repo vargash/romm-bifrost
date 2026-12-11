@@ -155,8 +155,14 @@ bifrost profile remove anna     # not allowed while it is active or the default
 ```
 
 Installs from before profiles keep working: a token still in `config.toml` is the profile called `default`.
-Switching profile only changes which RomM account Bifrost talks to for now: local save files are not yet kept
-apart per profile, so do not switch users between a game and its save sync.
+
+All users share the emulators' save folders, so `profile use` moves the previous user's saves out of the way
+first: they are copied, verified and removed from the shared folders into that user's queue
+(`profiles/<name>/outbox/`, same layout as the saves folder), and the new user's queued saves are put back.
+If RomM is reachable the previous user's queue is sent at once, with their own login; otherwise it stays
+queued and every later `save sync` retries it. A queued file is only deleted once RomM has it, and a save
+that conflicts with a newer one on the server stays queued instead of overwriting it. `profile list` shows
+how many saves each user has queued. Directory-based saves (e.g. PS2 memory card folders) are not moved.
 
 ---
 

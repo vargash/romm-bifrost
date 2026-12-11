@@ -428,11 +428,14 @@ def _parse_config(data: dict[str, Any]) -> AppConfig:
         raise ConfigError(f"Invalid configuration: {exc}") from exc
 
 
-def load_config(path: Path | None = None, *, require_login: bool = True) -> AppConfig:
+def load_config(
+    path: Path | None = None, *, require_login: bool = True, profile: str | None = None
+) -> AppConfig:
     """Load and validate configuration from TOML file.
 
     ``require_login=False`` accepts a config with no RomM login yet, for the commands
-    that create one (``profile add``).
+    that create one (``profile add``). ``profile`` loads that user's login instead of
+    the active one (used to flush another user's save queue).
     """
 
 
@@ -447,7 +450,7 @@ def load_config(path: Path | None = None, *, require_login: bool = True) -> AppC
     with config_path.open("rb") as handle:
         data = tomllib.load(handle)
 
-    config = _overlay_active_profile(_parse_config(data), config_path)
+    config = _overlay_profile(_parse_config(data), config_path, profile)
     if not config.romm.client_token:
         if not require_login:
             return config
@@ -459,10 +462,10 @@ def load_config(path: Path | None = None, *, require_login: bool = True) -> AppC
     return config
 
 
-def _overlay_active_profile(config: AppConfig, config_path: Path) -> AppConfig:
+def _overlay_profile(config: AppConfig, config_path: Path, profile: str | None) -> AppConfig:
     from bifrost.profile_store import DEFAULT_PROFILE, active_profile, load_profile
 
-    name = active_profile(config_path)
+    name = profile or active_profile(config_path)
     if name == DEFAULT_PROFILE:
         return config
     credentials = load_profile(config_path, name)
