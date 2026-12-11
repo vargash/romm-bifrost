@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import sys
 import time
-from pathlib import Path
-from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -265,80 +263,3 @@ def test_runner_round_trip_with_a_real_process() -> None:
     assert runner.returncode == 0
     assert seen[0] == Table("T", ["a"], [["1"]])
     assert seen[-1] == Text("got yes")
-
-
-def test_users_screen_lists_each_user_and_runs_profile_use(tmp_path: Path) -> None:
-    from bifrost.config import AppConfig, EmudeckConfig, RommConfig, save_config
-    from bifrost.gui.catalog import users_screen
-    from bifrost.outbox import outbox_root
-    from bifrost.profile_store import ProfileCredentials, save_profile, set_active_profile
-
-    config_path = tmp_path / "config.toml"
-    save_config(
-        AppConfig(
-            romm=RommConfig(url="http://romm.local", client_token="rmm_a", device_id="d"),
-            emudeck=EmudeckConfig(saves_path=str(tmp_path / "saves")),
-        ),
-        config_path,
-    )
-    save_profile(config_path, "luca", ProfileCredentials("rmm_l", "d2"))
-    set_active_profile(config_path, "luca")
-    queued = outbox_root(config_path, "default") / "retroarch/saves/Mario.sav"
-    queued.parent.mkdir(parents=True)
-    queued.write_bytes(b"x")
-    started: list[Command] = []
-
-    def start(command: Command) -> Any:
-        started.append(command)
-        return None
-
-    screen = users_screen(start, config_path)
-    labels = {e.label: e.description for e in screen.entries}
-
-    assert labels["luca"] == "playing now"
-    assert "1 saves waiting" in labels["default"]
-    screen.index = [e.label for e in screen.entries].index("default")
-    screen.handle(Event(Action.ACCEPT))
-    assert started[0].args == ("profile", "use", "default")
-
-
-def test_users_screen_shows_the_new_user_after_a_switch(tmp_path: Path) -> None:
-    from bifrost.config import AppConfig, EmudeckConfig, RommConfig, save_config
-    from bifrost.gui.catalog import users_screen
-    from bifrost.profile_store import ProfileCredentials, save_profile, set_active_profile
-
-    config_path = tmp_path / "config.toml"
-    save_config(
-        AppConfig(
-            romm=RommConfig(url="http://romm.local", client_token="", device_id=""),
-            emudeck=EmudeckConfig(saves_path=str(tmp_path / "saves")),
-        ),
-        config_path,
-    )
-    save_profile(config_path, "anna", ProfileCredentials("rmm_a", "d1"))
-    save_profile(config_path, "luca", ProfileCredentials("rmm_l", "d2"))
-    set_active_profile(config_path, "anna")
-
-    class Done:
-        returncode: int | None = 0
-
-        def poll(self) -> list[Any]:
-            return []
-
-        def answer(self, prompt_id: int, answer: str) -> None: ...
-
-        def cancel(self) -> None: ...
-
-    def start(command: Command) -> Any:
-        set_active_profile(config_path, command.args[-1])  # what 'profile use' does
-        return Done()
-
-    screen = users_screen(start, config_path)
-    screen.index = [e.label for e in screen.entries].index("luca")
-    screen.handle(Event(Action.ACCEPT))
-    screen.tick()
-    screen.handle(Event(Action.BACK))  # leave the result
-
-    shown = {e.label: e.description for e in screen.entries}
-    assert shown["luca"] == "playing now"
-    assert shown["anna"] == "Switch to this user"

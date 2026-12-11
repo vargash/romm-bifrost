@@ -850,11 +850,25 @@ class RommApiClient:
             raise ApiError(f"Unexpected response type for /api/roms/{rom_id}/simple")
         return data
 
-    def current_username(self) -> str | None:
-        """GET /api/users/me: the RomM username of the token in use (needs ``me.read``)."""
+    def current_user(self) -> dict[str, Any]:
+        """GET /api/users/me: the RomM user of the token in use (needs ``me.read``)."""
         data = self._request_json("GET", "/api/users/me")
-        username = data.get("username") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise ApiError("Unexpected response type for /api/users/me")
+        return data
+
+    def current_username(self) -> str | None:
+        username = self.current_user().get("username")
         return username if isinstance(username, str) and username else None
+
+    def download_user_avatar(self, user_id: int) -> bytes | None:
+        """GET /api/users/{id}/avatar: the image, or None when the user has none."""
+        try:
+            return self._request_bytes("GET", f"/api/users/{user_id}/avatar") or None
+        except ApiError as exc:
+            if exc.http_status == 404:
+                return None
+            raise
 
     def get_device(self, device_id: str) -> dict[str, Any]:
         data = self._request_json("GET", f"/api/devices/{device_id}")

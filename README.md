@@ -162,7 +162,12 @@ first: they are copied, verified and removed from the shared folders into that u
 If RomM is reachable the previous user's queue is sent at once, with their own login; otherwise it stays
 queued and every later `save sync` retries it. A queued file is only deleted once RomM has it, and a save
 that conflicts with a newer one on the server stays queued instead of overwriting it. `profile list` shows
-how many saves each user has queued. Directory-based saves (e.g. PS2 memory card folders) are not moved.
+how many saves each user has queued.
+
+The GUI has a **Users** tile and `bifrost gui --pick-user`: one tile per user, with their RomM profile picture
+(or their initial), the one playing marked. Choosing a tile switches user at once; with `--pick-user` the window
+then closes, ready to be shown before the frontend. Pictures are downloaded with each user's own login when the
+profile is created, once a day by `save sync`, or on demand with `bifrost profile avatars`. Directory-based saves (e.g. PS2 memory card folders) are not moved.
 
 ---
 
@@ -276,7 +281,7 @@ bifrost gui                          # add --fullscreen on a handheld
 ### Opening it from ES-DE
 
 ```bash
-bifrost gui --pick-user          # opens on the Users screen and quits when closed: a "who is playing" prompt
+bifrost gui --pick-user          # "Who's playing?": pick a user tile and the window closes
 bifrost gui install-launcher     # writes <esde.roms_path>/emulators/Bifrost.sh
 bifrost gui uninstall-launcher   # removes it again
 ```

@@ -30,6 +30,7 @@ from bifrost.activity import (
 )
 from bifrost.api.client import RommApiClient, exchange_pairing_code
 from bifrost.api.models import DeviceCreatePayload, DeviceUpdatePayload, RomSummary
+from bifrost.avatars import refresh_all, refresh_avatar
 from bifrost.cache import BifrostCache, merge_by_id
 from bifrost.config import (
     AppConfig,
@@ -56,7 +57,6 @@ from bifrost.device_auth import (
 from bifrost.errors import (
     ApiError,
     AuthenticationError,
-    BifrostError,
     ConfigError,
     NetworkError,
 )
@@ -69,14 +69,7 @@ from bifrost.multidisc import (
     evaluate_m3u_operation,
     plan_m3u_operations,
 )
-from bifrost.outbox import (
-    flush_pending,
-    flush_profile,
-    outbox_root,
-    park,
-    queued_files,
-    restore,
-)
+from bifrost.outbox import flush_pending, outbox_root, queued_files, switch_profile
 from bifrost.preflight import (
     PreflightResult,
     run_nas_check,
@@ -341,6 +334,15 @@ def profile_list(config_path: Path | None) -> None:
         console.print(f" {marker} {name}{note}")
 
 
+@profile.command(name="avatars", help="Download every user's RomM profile picture for the picker.")
+@config_path_option
+def profile_avatars(config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    for name, stored in refresh_all(resolved_path).items():
+        console.print(f" {name}: {'picture saved' if stored else 'no picture'}")
+
+
 @profile.command(name="add", help="Create a profile and log it in to RomM.")
 @click.argument("name")
 @click.option(
@@ -372,6 +374,7 @@ def profile_add(name: str, client_token: str | None, config_path: Path | None) -
         credentials = ProfileCredentials(authorized.access_token, authorized.device_id)
     try:
         save_profile(resolved_path, name, credentials)
+        refresh_avatar(resolved_path, name, force=True)
         if not config.file_romm.client_token and not list_profiles(resolved_path)[1:]:
             # Nothing else to fall back to: the first login on a config without one.
             set_default_profile(resolved_path, name)
@@ -412,61 +415,32 @@ def profile_use(name: str, as_default: bool, config_path: Path | None) -> None:
 
 
 def _switch_profile(console: Console, config_path: Path, name: str) -> None:
-    """Make ``name`` the active profile, moving the previous user's saves out of the way.
-
-    The outgoing user's saves are parked in their own queue (copied, verified, then
-    removed from the shared folders) and the incoming user's parked saves are put
-    back, so the next sync of each user only sees their own files.
-    """
-    outgoing = active_profile(config_path)
-    if outgoing == name:
+    result = switch_profile(config_path, name)
+    if not result.changed:
         console.print(f"Active profile: [bold]{name}[/bold] (unchanged)")
         return
-    if name != DEFAULT_PROFILE and name not in list_profiles(config_path):
-        raise ConfigError(f"Unknown profile {name!r}. Run 'bifrost profile list'.")
-
-    config = load_config(config_path)
-    saves_root = Path(config.emudeck.saves_path).expanduser()
-    out_box = outbox_root(config_path, outgoing)
-    try:
-        with save_sync_lock():
-            parked = park(config, saves_root, out_box)
-            if parked.kept:
-                restore(out_box, saves_root)  # undo: nothing leaves the shared folders
-                raise ConfigError(
-                    f"{parked.kept} save file(s) of '{outgoing}' could not be set aside safely; "
-                    "profile not changed."
-                )
-            set_active_profile(config_path, name)
-            restored = restore(outbox_root(config_path, name), saves_root)
-    except SaveSyncLockError as exc:
-        raise ConfigError(f"A save sync is running; try again in a moment ({exc}).") from exc
-
     console.print(f"Active profile: [bold]{name}[/bold]")
-    if parked.parked:
-        console.print(f"  {parked.parked} save(s) of '{outgoing}' set aside in their queue.")
-    if restored.restored:
-        console.print(f"  {restored.restored} queued save(s) of '{name}' put back.")
-    if restored.kept:
+    if result.parked.parked:
         console.print(
-            f"[yellow]  {restored.kept} queued save(s) of '{name}' kept in the queue "
+            f"  {result.parked.parked} save(s) of '{result.outgoing}' set aside in their queue."
+        )
+    if result.restored.restored:
+        console.print(f"  {result.restored.restored} queued save(s) of '{name}' put back.")
+    if result.restored.kept:
+        console.print(
+            f"[yellow]  {result.restored.kept} queued save(s) of '{name}' kept in the queue "
             "(a file with that name already exists).[/yellow]"
         )
-
-    # Send the outgoing user's queue now if RomM is reachable; otherwise a later sync does.
-    if parked.parked:
-        try:
-            with save_sync_lock():
-                sent = flush_profile(config_path, outgoing)
-            console.print(
-                f"  Sent for '{outgoing}': {sent.sent} upload(s); "
-                f"{sent.remaining} still queued."
-            )
-        except (BifrostError, OSError, SaveSyncLockError) as exc:
-            console.print(
-                f"[yellow]  Could not send '{outgoing}' saves now ({exc}); "
-                "they stay queued and are retried by the next sync.[/yellow]"
-            )
+    if result.sent is not None:
+        console.print(
+            f"  Sent for '{result.outgoing}': {result.sent.sent} upload(s); "
+            f"{result.sent.remaining} still queued."
+        )
+    if result.send_error is not None:
+        console.print(
+            f"[yellow]  Could not send '{result.outgoing}' saves now ({result.send_error}); "
+            "they stay queued and are retried by the next sync.[/yellow]"
+        )
 
 
 @profile.command(name="remove", help="Delete a profile (not the active one).")
@@ -2217,6 +2191,7 @@ def save_sync(
         )
 
     if apply and on_event in (None, "startup"):
+        refresh_avatar(resolved_path, config.profile)  # once a day at most
         # Other users' parked saves go out with their own login; never blocks this run.
         for owner, outcome in flush_pending(resolved_path, skip=config.profile).items():
             if isinstance(outcome, str):
@@ -2787,6 +2762,7 @@ def setup(
             )
             set_active_profile(resolved_path, chosen_profile)
             set_default_profile(resolved_path, chosen_profile)
+            refresh_avatar(resolved_path, chosen_profile, force=True)
         except ConfigError as exc:
             console.print(f"[red]Configuration error:[/red] {exc}")
             raise SystemExit(EXIT_CONFIG_ERROR) from exc

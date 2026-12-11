@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from bifrost.config import AppConfig, save_config
+from bifrost.errors import BifrostError
 from bifrost.gui import theme as t
 from bifrost.gui.actions_screen import ActionScreen, Command
 from bifrost.gui.blocks import Text
-from bifrost.gui.catalog import build_screens, users_screen
+from bifrost.gui.catalog import build_screens, user_tiles
 from bifrost.gui.home import HomeScreen
 from bifrost.gui.inputs import Action, Event
 from bifrost.gui.logview import layout_blocks, shorten, wrap
@@ -20,6 +22,7 @@ from bifrost.gui.runner import CommandRunner, cli_argv
 from bifrost.gui.schema import display_text
 from bifrost.gui.settings_screen import SettingsScreen
 from bifrost.gui.table_screen import TableScreen
+from bifrost.outbox import switch_profile
 
 Screen = HomeScreen | SettingsScreen | ActionScreen
 
@@ -107,8 +110,8 @@ def run(
 ) -> None:
     """Open the window and block until the user quits.
 
-    pick_user opens straight on the users screen and quits when it is left: a
-    "who is playing" prompt to show before ES-DE starts.
+    pick_user opens straight on the "Who's playing?" screen and quits as soon as a
+    user is chosen (or the screen is left): a prompt to show before ES-DE starts.
     """
     import pygame
     from pygame._sdl2 import controller
@@ -123,6 +126,7 @@ def run(
     home = HomeScreen()
     settings = SettingsScreen(config, save)
     screens = build_screens(start)
+    picker = HomeScreen(title="Who's playing?", columns=3)
     active: Screen = home
     previous: Screen = home  # where the settings screen returns to
     pygame.init()
@@ -154,20 +158,51 @@ def run(
         open_controller(index)
 
     def go(target: str, origin: Screen) -> None:
-        nonlocal active, previous
+        nonlocal active, previous, picker
         previous = origin
         if target.startswith("settings"):
             settings.restrict(target.partition(":")[2] or None)
             active = settings
         elif target == "users":
-            active = screens["users"] = users_screen(start, config_path)
+            picker = HomeScreen(user_tiles(config_path), columns=3, title="Who's playing?")
+            active = picker
         else:
             active = screens[target]
+
+    def choose_user(name: str) -> None:
+        """Switch to ``name`` (saves are parked/restored locally; sending is left to a sync)."""
+        nonlocal active
+        picker.opened = None
+        try:
+            result = switch_profile(config_path, name, send=False)
+        except BifrostError as exc:
+            home.notice = f"Could not switch to {name}: {exc}"
+        else:
+            home.notice = f"Playing as {name}"
+            if result.parked.parked:  # the previous user's queue goes out in the background
+                subprocess.Popen(
+                    cli_argv(("save", "sync", "--apply"), config_path),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+        active = home
+        if pick_user:
+            home.done = True
 
     def dispatch(event: Event) -> None:
         nonlocal active
         active.handle(event)
-        if isinstance(active, HomeScreen):
+        if active is picker:
+            if picker.opened:
+                choose_user(picker.opened)
+            elif picker.done:
+                picker.done = False
+                active = home
+                if pick_user:
+                    home.done = True
+        elif isinstance(active, HomeScreen):
             if active.opened:
                 target, active.opened = active.opened, None
                 go(target, home)
@@ -405,7 +440,7 @@ def _draw(
         _draw_actions(pygame, surface, fonts, state, layout)
         return
     if isinstance(state, HomeScreen):
-        _draw_header(pygame, surface, fonts, "Home", "", t.MUTED)
+        _draw_header(pygame, surface, fonts, state.title, state.notice, t.OK)
         _draw_home(pygame, surface, fonts, state, layout)
         _draw_footer(pygame, surface, fonts, _HINTS["home"])
         return
@@ -495,13 +530,46 @@ def _draw_home(
             border_radius=t.RADIUS,
         )
         label_color = t.TEXT if tile.enabled else t.FAINT
-        surface.blit(fonts.title.render(tile.label, label_color), (rect.x + 22, rect.y + 20))
-        note = _fit_end(fonts.note, tile.description, rect.width - 44)
+        left = rect.x + 22
+        if tile.avatar is not None or state.title != "Home":
+            left += _draw_avatar(pygame, surface, fonts, tile, rect) + 16
+        label = _fit_end(fonts.title, tile.label, rect.right - 16 - left)
+        surface.blit(fonts.title.render(label, label_color), (left, rect.y + 20))
+        note = _fit_end(fonts.note, tile.description, rect.right - 16 - left)
         note_color = t.MUTED if tile.enabled else t.FAINT
-        surface.blit(fonts.note.render(note, note_color), (rect.x + 22, rect.y + 84))
+        surface.blit(fonts.note.render(note, note_color), (left, rect.y + 84))
         if not tile.enabled:
             soon = fonts.note.render("Coming soon", t.FAINT)
             surface.blit(soon, (rect.x + 22, rect.bottom - soon.get_height() - 14))
+
+
+_AVATARS: dict[Path, Any] = {}
+
+
+def _draw_avatar(pygame: Any, surface: Any, fonts: _Fonts, tile: Any, rect: Any) -> int:
+    """A square picture (or the user's initial when there is none); returns its width."""
+    size = rect.height - 44
+    box = pygame.Rect(rect.x + 22, rect.y + 22, size, size)
+    image = _load_avatar(pygame, tile.avatar, size) if tile.avatar is not None else None
+    if image is not None:
+        surface.blit(image, box)
+    else:
+        pygame.draw.rect(surface, t.ACCENT_DIM, box, border_radius=t.RADIUS)
+        initial = fonts.title.render(tile.label[:1].upper(), t.TEXT)
+        surface.blit(initial, initial.get_rect(center=box.center))
+    pygame.draw.rect(surface, t.BORDER, box, width=1, border_radius=t.RADIUS)
+    return int(size)
+
+
+def _load_avatar(pygame: Any, path: Path, size: int) -> Any:
+    key = path
+    if key not in _AVATARS:
+        try:
+            image = pygame.image.load(str(path)).convert_alpha()
+            _AVATARS[key] = pygame.transform.smoothscale(image, (size, size))
+        except (pygame.error, OSError):
+            _AVATARS[key] = None  # unreadable picture: fall back to the initial
+    return _AVATARS[key]
 
 
 def _draw_settings(

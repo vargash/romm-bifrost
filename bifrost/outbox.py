@@ -29,9 +29,15 @@ from pathlib import Path
 
 from bifrost.api.client import RommApiClient
 from bifrost.config import AppConfig, load_config
-from bifrost.errors import BifrostError
-from bifrost.locking import save_sync_lock
-from bifrost.profile_store import profile_dir
+from bifrost.errors import BifrostError, ConfigError
+from bifrost.locking import SaveSyncLockError, save_sync_lock
+from bifrost.profile_store import (
+    DEFAULT_PROFILE,
+    active_profile,
+    list_profiles,
+    profile_dir,
+    set_active_profile,
+)
 from bifrost.save_sync import (
     _card_dirs,
     build_save_sync_preview,
@@ -226,3 +232,56 @@ def flush_pending(config_path: Path, skip: str | None = None) -> dict[str, Flush
         except (BifrostError, OSError) as exc:
             results[name] = str(exc)
     return results
+
+
+@dataclass(frozen=True)
+class SwitchResult:
+    changed: bool
+    outgoing: str
+    parked: ParkResult
+    restored: RestoreResult
+    sent: FlushResult | None = None  # the outgoing queue, when it was sent right away
+    send_error: str | None = None  # why it was not (it stays queued)
+
+
+def switch_profile(config_path: Path, name: str, *, send: bool = True) -> SwitchResult:
+    """Make ``name`` the active user, moving the previous user's saves out of the way.
+
+    The outgoing user's saves are parked in their own queue (copied, verified, then
+    removed from the shared folders) and the incoming user's parked saves are put
+    back, so each user's next sync only sees their own files. With ``send`` the
+    outgoing queue is sent at once when RomM is reachable; otherwise a later sync does.
+    """
+    outgoing = active_profile(config_path)
+    empty = ParkResult(0, 0), RestoreResult(0, 0)
+    if outgoing == name:
+        return SwitchResult(False, outgoing, *empty)
+    if name != DEFAULT_PROFILE and name not in list_profiles(config_path):
+        raise ConfigError(f"Unknown profile {name!r}. Run 'bifrost profile list'.")
+
+    config = load_config(config_path)
+    saves_root = Path(config.emudeck.saves_path).expanduser()
+    out_box = outbox_root(config_path, outgoing)
+    try:
+        with save_sync_lock():
+            parked = park(config, saves_root, out_box)
+            if parked.kept:
+                restore(out_box, saves_root)  # undo: nothing leaves the shared folders
+                raise ConfigError(
+                    f"{parked.kept} save file(s) of '{outgoing}' could not be set aside safely; "
+                    "profile not changed."
+                )
+            set_active_profile(config_path, name)
+            restored = restore(outbox_root(config_path, name), saves_root)
+    except SaveSyncLockError as exc:
+        raise ConfigError(f"A save sync is running; try again in a moment ({exc}).") from exc
+
+    sent: FlushResult | None = None
+    send_error: str | None = None
+    if send and parked.parked:
+        try:
+            with save_sync_lock():
+                sent = flush_profile(config_path, outgoing)
+        except (BifrostError, OSError, SaveSyncLockError) as exc:
+            send_error = str(exc)
+    return SwitchResult(True, outgoing, parked, restored, sent, send_error)

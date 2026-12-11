@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from bifrost.avatars import avatar_file
 from bifrost.gui.actions_screen import ActionScreen, Command, Link, Runner
+from bifrost.gui.home import Tile
 from bifrost.outbox import outbox_root, queued_files
 from bifrost.profile_store import active_profile, selectable_profiles
 
@@ -144,21 +146,14 @@ def build_screens(start: Start) -> dict[str, ActionScreen]:
     }
 
 
-def users_screen(start: Start, config_path: Path) -> ActionScreen:
-    """Who is playing: one entry per user, rebuilt after every command so it stays current."""
-
-    def entries() -> tuple[Command | Link, ...]:
-        active = active_profile(config_path)
-        users: list[Command | Link] = []
-        for name in selectable_profiles(config_path):
-            notes = ["playing now"] if name == active else []
-            queued = len(queued_files(outbox_root(config_path, name)))
-            if queued:
-                notes.append(f"{queued} saves waiting to be sent")
-            users.append(
-                Command(name, ", ".join(notes) or "Switch to this user", ("profile", "use", name))
-            )
-        users.append(Command("Show users", "Users, default and queued saves", ("profile", "list")))
-        return tuple(users)
-
-    return ActionScreen("Users", entries(), start, refresh=entries)
+def user_tiles(config_path: Path) -> tuple[Tile, ...]:
+    """One tile per user, the one playing marked; rebuilt each time the picker opens."""
+    active = active_profile(config_path)
+    tiles = []
+    for name in selectable_profiles(config_path):
+        notes = ["Playing now"] if name == active else []
+        queued = len(queued_files(outbox_root(config_path, name)))
+        if queued:
+            notes.append(f"{queued} saves waiting")
+        tiles.append(Tile(name, name, ", ".join(notes), avatar=avatar_file(config_path, name)))
+    return tuple(tiles)

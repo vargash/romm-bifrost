@@ -8,7 +8,7 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from bifrost import cli
+from bifrost import outbox
 from bifrost.api.client import RetryConfig, RommApiClient
 from bifrost.cli import EXIT_CONFIG_ERROR, EXIT_OK, main
 from bifrost.config import AppConfig, EmudeckConfig, RommConfig, load_config, save_config
@@ -195,7 +195,7 @@ def test_switching_user_parks_the_old_users_saves_and_restores_the_new_ones(
     saves = tmp_path / "saves"
     put(saves, SAVE, b"anna-data")
     put(outbox_root(two_users, "luca"), "retroarch/saves/Zelda.sav", b"luca-data")
-    monkeypatch.setattr(cli, "flush_profile", lambda *a, **k: FlushResult(1, 0, 1))
+    monkeypatch.setattr(outbox, "flush_profile", lambda *a, **k: FlushResult(1, 0, 1))
 
     result = CliRunner().invoke(main, ["profile", "use", "luca", "--config", str(two_users)])
 
@@ -215,7 +215,7 @@ def test_switching_offline_leaves_everything_queued(
     def offline(*_: Any, **__: Any) -> FlushResult:
         raise NetworkError("no route")
 
-    monkeypatch.setattr(cli, "flush_profile", offline)
+    monkeypatch.setattr(outbox, "flush_profile", offline)
 
     result = CliRunner().invoke(main, ["profile", "use", "luca", "--config", str(two_users)])
 
@@ -231,7 +231,7 @@ def test_switch_is_undone_when_a_save_cannot_be_set_aside(
     put(saves, SAVE, b"anna-data")
     from bifrost.outbox import ParkResult
 
-    monkeypatch.setattr(cli, "park", lambda *a, **k: ParkResult(parked=0, kept=1))
+    monkeypatch.setattr(outbox, "park", lambda *a, **k: ParkResult(parked=0, kept=1))
 
     result = CliRunner().invoke(main, ["profile", "use", "luca", "--config", str(two_users)])
 
