@@ -110,3 +110,11 @@ def test_wait_gives_up_at_deadline() -> None:
             sleep=lambda _: None,
             monotonic=lambda: next(clock),
         )
+
+
+def test_render_qr_draws_the_link() -> None:
+    pytest.importorskip("segno")
+    from bifrost.device_auth import render_qr
+
+    art = render_qr("http://romm.local/pair/device?user_code=ABCD-1234")
+    assert art and "█" in art and len(art.splitlines()) > 15
