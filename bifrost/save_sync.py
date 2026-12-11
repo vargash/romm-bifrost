@@ -983,12 +983,16 @@ def execute_save_sync_preview(
     file_filters: list[str] | None = None,
     is_interactive: bool = False,
     conflict_overrides: dict[str, str] | None = None,
+    include_play_sessions: bool = True,
 ) -> SaveSyncExecutionResult:
     """Execute selected sync operations from a previously negotiated preview.
 
     conflict_overrides maps file_name → "upload"|"download"|"skip" for conflicts
     resolved interactively by the CLI layer. When absent, conflict_strategy from
     config is applied automatically (headless-safe).
+
+    include_play_sessions=False keeps the recorded play sessions out of this sync's
+    completion: they belong to whoever played, not to the user whose queue is sent.
     """
     save_root = _expand_path(config.emudeck.saves_path)
     profile_by_romm_emulator: dict[str, SaveProfile] = {
@@ -1371,7 +1375,7 @@ def execute_save_sync_preview(
             _log.error("save-sync op failed: %s %s: %s", operation.action, operation.file_name, exc)
 
     if preview.session_id is not None:
-        pending_play_sessions = consume_pending_sessions()
+        pending_play_sessions = consume_pending_sessions() if include_play_sessions else []
         if pending_play_sessions:
             _log.info(
                 "including %d pending play session(s) in complete", len(pending_play_sessions)
