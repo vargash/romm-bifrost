@@ -5,10 +5,12 @@ from __future__ import annotations
 import shlex
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from bifrost.config import AppConfig
 from bifrost.errors import BifrostError
+from bifrost.gamelist import _parse_existing_file, _render_xml
 
 LAUNCHER_NAME = "Bifrost.sh"
 MARKER = "# Managed by bifrost gui install-launcher"
@@ -65,3 +67,46 @@ def remove(directory: Path) -> Path | None:
         raise LauncherError(f"{path} was not created by Bifrost; not removing it.")
     path.unlink()
     return path
+
+
+def gamelist_file(config: AppConfig, directory: Path) -> Path:
+    """The ES-DE gamelist of the system whose folder holds the launcher."""
+    return Path(config.esde.gamelists_path).expanduser() / directory.name / "gamelist.xml"
+
+
+def _entry_for(root: ET.Element) -> ET.Element | None:
+    for game in root.findall("game"):
+        if (game.findtext("path") or "").strip() == f"./{LAUNCHER_NAME}":
+            return game
+    return None
+
+
+def register(gamelist: Path) -> bool:
+    """List the launcher in the system's gamelist.xml; True when the file changed.
+
+    ES-DE set to "only show games present in gamelist.xml" hides a launcher that is
+    missing from it. An existing entry (and everything else in the file) is kept.
+    """
+    root, siblings = _parse_existing_file(gamelist)
+    if _entry_for(root) is not None:
+        return False
+    game = ET.SubElement(root, "game")
+    ET.SubElement(game, "path").text = f"./{LAUNCHER_NAME}"
+    ET.SubElement(game, "name").text = "Bifrost"
+    ET.SubElement(game, "desc").text = "Settings, sync and user switching for Bifrost."
+    gamelist.parent.mkdir(parents=True, exist_ok=True)
+    gamelist.write_text(_render_xml(root, siblings), encoding="utf-8")
+    return True
+
+
+def unregister(gamelist: Path) -> bool:
+    """Drop the launcher from the gamelist; True when the file changed."""
+    if not gamelist.exists():
+        return False
+    root, siblings = _parse_existing_file(gamelist)
+    game = _entry_for(root)
+    if game is None:
+        return False
+    root.remove(game)
+    gamelist.write_text(_render_xml(root, siblings), encoding="utf-8")
+    return True

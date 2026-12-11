@@ -67,7 +67,7 @@ def _config_file(tmp_path: Path) -> Path:
     path = tmp_path / "config.toml"
     path.write_text(
         f'[romm]\nurl = "http://x"\nclient_token = "rmm_1"\n'
-        f'[esde]\nroms_path = "{tmp_path / "roms"}"\n',
+        f'[esde]\nroms_path = "{tmp_path / "roms"}"\ngamelists_path = "{tmp_path / "gamelists"}"\n',
         encoding="utf-8",
     )
     path.chmod(0o600)
@@ -83,9 +83,12 @@ def test_cli_installs_and_removes_the_launcher(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     script = tmp_path / "roms" / "emulators" / "Bifrost.sh"
     assert "/x/bifrost gui --fullscreen" in script.read_text(encoding="utf-8")
+    gamelist = tmp_path / "gamelists" / "emulators" / "gamelist.xml"
+    assert "./Bifrost.sh" in gamelist.read_text(encoding="utf-8")
 
     result = runner.invoke(main, ["gui", "uninstall-launcher", "--config", str(cfg)])
     assert result.exit_code == 0 and not script.exists()
+    assert "Bifrost.sh" not in gamelist.read_text(encoding="utf-8")
 
 
 def test_cli_refuses_to_overwrite_a_foreign_launcher(tmp_path: Path) -> None:
@@ -111,3 +114,29 @@ def test_gui_without_pygame_explains_how_to_install_it(
 
     assert result.exit_code != 0
     assert "pygame" in result.output
+
+
+def test_register_lists_the_launcher_once_and_keeps_the_rest(tmp_path: Path) -> None:
+    gamelist = tmp_path / "gamelists" / "emulators" / "gamelist.xml"
+    gamelist.parent.mkdir(parents=True)
+    gamelist.write_text(
+        "<?xml version=\"1.0\"?>\n<gameList><game><path>./cemu.sh</path><name>Cemu</name></game></gameList>\n",
+        encoding="utf-8",
+    )
+
+    assert launcher.register(gamelist) is True
+    assert launcher.register(gamelist) is False  # already listed
+    text = gamelist.read_text(encoding="utf-8")
+    assert text.count("./Bifrost.sh") == 1 and "./cemu.sh" in text
+
+    assert launcher.unregister(gamelist) is True
+    text = gamelist.read_text(encoding="utf-8")
+    assert "Bifrost" not in text and "./cemu.sh" in text
+    assert launcher.unregister(gamelist) is False
+
+
+def test_register_creates_the_gamelist_when_missing(tmp_path: Path) -> None:
+    gamelist = tmp_path / "gamelists" / "emulators" / "gamelist.xml"
+
+    assert launcher.register(gamelist) is True
+    assert "<path>./Bifrost.sh</path>" in gamelist.read_text(encoding="utf-8")

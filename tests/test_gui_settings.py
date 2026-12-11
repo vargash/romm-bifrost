@@ -270,8 +270,10 @@ def test_home_grid_navigation_and_opening() -> None:
     assert home.index == 0
     _press(home, Action.RIGHT, Action.RIGHT, Action.RIGHT)  # stays on the first row
     assert home.index == 2
-    _press(home, Action.DOWN)  # the second row only has two tiles, so column 3 is a dead end
-    assert home.index == 2
+    _press(home, Action.DOWN)
+    assert home.index == 5
+    _press(home, Action.DOWN)  # bottom edge: nothing moves
+    assert home.index == 5
     home.focus(0)
     _press(home, Action.DOWN)
     assert home.index == 3

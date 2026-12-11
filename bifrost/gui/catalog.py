@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
+from bifrost.avatars import avatar_file
 from bifrost.gui.actions_screen import ActionScreen, Command, Link, Runner
+from bifrost.gui.home import Tile
+from bifrost.outbox import outbox_root, queued_files
+from bifrost.profile_store import active_profile, selectable_profiles
 
 Start = Callable[[Command], Runner]
 
@@ -139,3 +144,16 @@ def build_screens(start: Start) -> dict[str, ActionScreen]:
             start,
         ),
     }
+
+
+def user_tiles(config_path: Path) -> tuple[Tile, ...]:
+    """One tile per user, the one playing marked; rebuilt each time the picker opens."""
+    active = active_profile(config_path)
+    tiles = []
+    for name in selectable_profiles(config_path):
+        notes = ["Playing now"] if name == active else []
+        queued = len(queued_files(outbox_root(config_path, name)))
+        if queued:
+            notes.append(f"{queued} saves waiting")
+        tiles.append(Tile(name, name, ", ".join(notes), avatar=avatar_file(config_path, name)))
+    return tuple(tiles)

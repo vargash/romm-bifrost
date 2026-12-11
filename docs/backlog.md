@@ -7,7 +7,7 @@ Ideas that are not implemented yet, with where each one would plug in. Nothing h
 ### Native save channels and snapshots
 
 - **What:** RomM 5.5 syncs saves in channels (one playthrough of a game) that hold snapshots, with branches when two devices push to the same channel. Endpoints: `GET/POST /api/channels`, `PATCH/DELETE /api/channels/{id}`, `GET/POST /api/snapshots`, `PATCH /api/snapshots/{id}`, `GET /api/saves/layouts`.
-- **Today:** Bifrost keeps using slots (`sync.slot`). `POST /api/saves` with a slot files the save as the next snapshot of the channel named after the slot, so uploads work, but conflicts, branches and pinning are invisible to Bifrost.
+- **Today:** Bifrost keeps using slots (`sync.slot`). `POST /api/saves` with a slot files the save as the next snapshot of the channel named after the slot, so uploads work, but conflicts, branches and pinning are invisible to Bifrost. **Observed 2026-12-11:** a save uploaded this way shows in the RomM web UI under the channel "default" with the label "legacy save" (Italian UI: "Client meno recente"). The UI shows that label for a save that has no snapshot, so uploads work but are not native snapshots. The claim above that the upload files the next snapshot was not true for this server (RomM 5.5.2); what decides the channel name was not checked.
 - **Effort and impact:** large, changes the sync model; only worth it if branch handling or pinning from the device matters.
 
 ## Ideas from the old `feature/romm-5.0-api-alignment` branch
@@ -52,6 +52,8 @@ Ideas for running Bifrost on a machine that is used as a living-room console, sh
 - **Security:** one config file per profile with mode `600`, and an optional PIN if profiles must stay private from each other.
 
 ### Session layer: user picker, hotkeys, overlay
+
+> Started: the GUI has a Users tile and `bifrost gui --pick-user`: tiles with each user's RomM picture, choosing one switches and (with the flag) closes the window. Still missing: running it before the frontend from the session start script, repeating it after quit/resume/idle, and the QR enrolment screen.
 
 - **User picker before the frontend.** A small full-screen program, driven by the controller, runs from the session start script before ES-DE. There is no default user: the frontend starts only after a choice. It runs again after the frontend quits, after resume from suspend and after an idle timeout. This replaces an ES-DE custom system for switching, which is optional and so lets the default win.
 - **Hotkey daemon.** Reads controllers from evdev independently of the emulator in front. A chord opens a menu of generic actions: close the game, pause and resume (`SIGSTOP`/`SIGCONT`), switch user (with the forced push), volume, system info.
@@ -122,6 +124,7 @@ Results so far (2026-12-10/11):
 
 Still to do:
 
+- **ES-DE start-up looks slow (reported 2026-12-11, not measured).** The `startup` hook (`10-bifrost-sync.sh`) runs `timeout 15 bifrost sync --apply --incremental` in the foreground, so ES-DE can wait up to 15 s for it; the other two commands in that script are already in the background. On this CPU the Python start and imports alone take about 3 s (see the hook cost above). To check: time ES-DE's start-up with the hook enabled and disabled; if the foreground sync is the cause, run it in the background too (the gamelist is read at start-up, so a sync that finishes later only shows at the next start, which needs weighing). Also compare with the EmuDeck wrapper's own start-up work on the same machine.
 - N64 in game, Saturn in game, Xbox as an upper bound (expected CPU-bound: one core was pegged in a loading test).
 - One short WiFi confirmation run (cable unplugged) for retries and jitter.
 - Cost of the frontend process while a game runs, with and without pausing it.

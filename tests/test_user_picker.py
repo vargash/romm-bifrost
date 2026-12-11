@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from bifrost.api.client import RommApiClient
+from bifrost.avatars import avatar_file, refresh_avatar
+from bifrost.config import AppConfig, EmudeckConfig, RommConfig, save_config
+from bifrost.gui.catalog import user_tiles
+from bifrost.outbox import outbox_root, switch_profile
+from bifrost.profile_store import (
+    ProfileCredentials,
+    active_profile,
+    save_profile,
+    set_active_profile,
+)
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000d49444154789c6360f8cfc0f01f0005000201a5f645400000000049454e44ae426082"
+)
+
+
+@pytest.fixture
+def config_path(tmp_path: Path) -> Path:
+    path = tmp_path / "config.toml"
+    save_config(
+        AppConfig(
+            romm=RommConfig(url="http://romm.local", client_token="", device_id=""),
+            emudeck=EmudeckConfig(saves_path=str(tmp_path / "saves")),
+        ),
+        path,
+    )
+    save_profile(path, "anna", ProfileCredentials("rmm_a", "d1"))
+    save_profile(path, "luca", ProfileCredentials("rmm_l", "d2"))
+    set_active_profile(path, "anna")
+    return path
+
+
+def test_tiles_mark_the_active_user_and_queued_saves(config_path: Path) -> None:
+    queued = outbox_root(config_path, "luca") / "retroarch/saves/Mario.sav"
+    queued.parent.mkdir(parents=True)
+    queued.write_bytes(b"x")
+
+    tiles = {tile.key: tile for tile in user_tiles(config_path)}
+
+    assert list(tiles) == ["anna", "luca"]
+    assert tiles["anna"].description == "Playing now"
+    assert tiles["luca"].description == "1 saves waiting"
+    assert tiles["luca"].avatar is None
+
+
+def test_switch_without_sending_only_moves_files_locally(config_path: Path, tmp_path: Path) -> None:
+    save = tmp_path / "saves/retroarch/saves/Mario.sav"
+    save.parent.mkdir(parents=True)
+    save.write_bytes(b"anna")
+
+    result = switch_profile(config_path, "luca", send=False)
+
+    assert result.changed and result.sent is None and result.send_error is None
+    assert active_profile(config_path) == "luca"
+    assert not save.exists()
+    assert (outbox_root(config_path, "anna") / "retroarch/saves/Mario.sav").read_bytes() == b"anna"
+
+
+def _patch_client(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    real = RommApiClient.__init__
+
+    def init(self: RommApiClient, config: Any, **kwargs: Any) -> None:
+        real(self, config, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(RommApiClient, "__init__", init)
+
+
+def test_refresh_avatar_stores_the_picture_of_the_user(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/users/me":
+            return httpx.Response(200, json={"id": 7, "username": "anna"})
+        if request.url.path == "/api/users/7/avatar":
+            return httpx.Response(200, content=PNG)
+        return httpx.Response(404)
+
+    _patch_client(monkeypatch, handler)
+
+    assert refresh_avatar(config_path, "anna") is True
+    path = avatar_file(config_path, "anna")
+    assert path is not None and path.read_bytes() == PNG
+    assert avatar_file(config_path, "luca") is None
+
+
+def test_refresh_avatar_drops_the_picture_when_the_user_has_none(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = config_path.parent / "profiles/anna/avatar"
+    stored.write_bytes(PNG)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/users/me":
+            return httpx.Response(200, json={"id": 7, "username": "anna"})
+        return httpx.Response(404, json={"detail": "no avatar"})
+
+    _patch_client(monkeypatch, handler)
+
+    assert refresh_avatar(config_path, "anna", force=True) is False
+    assert not stored.exists()
+
+
+def test_refresh_avatar_keeps_the_stored_one_when_romm_is_down(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stored = config_path.parent / "profiles/anna/avatar"
+    stored.write_bytes(PNG)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    _patch_client(monkeypatch, handler)
+
+    assert refresh_avatar(config_path, "anna", force=True) is True
+    assert stored.read_bytes() == PNG
+
+
+def test_picker_renders_with_and_without_pictures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pygame = pytest.importorskip("pygame")
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    pygame.init()
+    try:
+        from bifrost.gui import app
+        from bifrost.gui.home import HomeScreen, Tile
+
+        picture = tmp_path / "avatar"
+        picture.write_bytes(PNG)
+        picker = HomeScreen(
+            (Tile("anna", "anna", "Playing now", avatar=picture), Tile("luca", "luca", "")),
+            columns=3,
+            title="Who's playing?",
+        )
+        surface = pygame.display.set_mode((1280, 720))
+        fonts = app._Fonts(
+            app.UiFont(pygame, 38),
+            app.UiFont(pygame, 28),
+            app.UiFont(pygame, 22),
+            app.UiFont(pygame, 22, monospace=True),
+        )
+        layout = app._Layout()
+        app._draw(pygame, surface, fonts, picker, layout)
+        assert len(layout.tiles) == 2
+    finally:
+        pygame.quit()

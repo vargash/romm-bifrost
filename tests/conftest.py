@@ -17,3 +17,9 @@ def isolate_cache_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg_cache"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg_data"))
+
+
+@pytest.fixture(autouse=True)
+def _no_avatar_downloads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLI fetches profile pictures best-effort; tests must not reach for a network."""
+    monkeypatch.setattr("bifrost.cli.refresh_avatar", lambda *args, **kwargs: False)

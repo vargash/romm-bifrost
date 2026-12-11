@@ -55,10 +55,15 @@ class ActionScreen:
     """Pick a command, confirm if needed, watch it run, read the result."""
 
     def __init__(
-        self, title: str, entries: tuple[Entry, ...], start: Callable[[Command], Runner]
+        self,
+        title: str,
+        entries: tuple[Entry, ...],
+        start: Callable[[Command], Runner],
+        refresh: Callable[[], tuple[Entry, ...]] | None = None,
     ) -> None:
         self.title = title
         self.entries = entries
+        self._refresh = refresh  # rebuilds the entries when a command's result changed them
         self._start = start
         self.mode: Mode = "list"
         self.index = 0
@@ -131,7 +136,7 @@ class ActionScreen:
             elif action in (Action.ACCEPT, Action.CONFIRM) and self.browsable:
                 self._open_table()
             elif action in (Action.ACCEPT, Action.CONFIRM) and self.mode == "done":
-                self.mode = "list"
+                self._back_to_list()
 
     def _open_table(self) -> None:
         tables = self.browsable
@@ -175,7 +180,13 @@ class ActionScreen:
                 self.pending = None
                 self._runner.cancel()
         else:
-            self.mode = "list"
+            self._back_to_list()
+
+    def _back_to_list(self) -> None:
+        self.mode = "list"
+        if self._refresh is not None:
+            self.entries = self._refresh()
+            self.index = min(self.index, len(self.entries) - 1)
 
     def tick(self) -> bool:
         """Pull new output from the running command; True when something changed."""

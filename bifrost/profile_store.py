@@ -173,3 +173,22 @@ def profile_name_from_username(username: str) -> str | None:
     """A valid profile name derived from a RomM username, or None if nothing usable remains."""
     name = re.sub(r"[^a-z0-9_-]+", "-", username.lower()).strip("-_")[:32].strip("-_")
     return name if _NAME_RE.fullmatch(name) and name != DEFAULT_PROFILE else None
+
+
+def selectable_profiles(config_path: Path) -> list[str]:
+    """Profiles to offer, ``default`` first when it is a distinct login.
+
+    The login kept in config.toml by older installs is listed only while it exists and
+    is not already a profile of its own (a copy left after moving to profiles).
+    """
+    from bifrost.config import load_config
+
+    names = list_profiles(config_path)
+    try:
+        legacy_token = load_config(config_path, require_login=False).file_romm.client_token
+        stored_tokens = {load_profile(config_path, n).client_token for n in names}
+    except ConfigError:
+        return names
+    if legacy_token and legacy_token not in stored_tokens:
+        return [DEFAULT_PROFILE, *names]
+    return names
