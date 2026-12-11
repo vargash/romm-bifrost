@@ -1388,3 +1388,123 @@ def test_is_current_skips_upload_in_legacy_path(tmp_path: Path) -> None:
     assert preview.session_id is None  # legacy path
     upload_ops = [op for op in preview.operations if op.action == "upload"]
     assert len(upload_ops) == 0, "is_current save must not generate upload in legacy path"
+
+
+# ---------------------------------------------------------------------------
+# RomM refuses a plain upload when the slot has a newer save: settle like a conflict
+# ---------------------------------------------------------------------------
+
+
+def _slot_conflict_romm(action: str, posts: list[str]) -> Any:
+    """RomM that answers 409 to an upload without overwrite and takes it with overwrite."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/roms":
+            return httpx.Response(
+                200,
+                json={"items": [{"id": 10, "name": "Mario", "fs_name": "Mario.zip"}], "total": 1},
+            )
+        if path == "/api/saves" and request.method == "GET":
+            return httpx.Response(200, json=[])
+        if path == "/api/sync/negotiate":
+            return httpx.Response(
+                200,
+                json={
+                    "session_id": 50,
+                    "operations": [
+                        {
+                            "action": action,
+                            "rom_id": 10,
+                            "file_name": "Mario.sav",
+                            "reason": "Client save is newer (no sync history)",
+                        }
+                    ],
+                    "total_upload": 1 if action == "upload" else 0,
+                    "total_download": 0,
+                    "total_conflict": 1 if action == "conflict" else 0,
+                    "total_no_op": 0,
+                },
+            )
+        if path == "/api/saves" and request.method == "POST":
+            overwrite = request.url.params.get("overwrite")
+            posts.append(overwrite or "")
+            if overwrite != "true":
+                return httpx.Response(
+                    409, json={"detail": "Slot has a newer save since your last sync"}
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "id": 99,
+                    "rom_id": 10,
+                    "file_name": "Mario.sav",
+                    "updated_at": "2026-12-11T00:00:00Z",
+                },
+            )
+        if path == "/api/saves/99/track":
+            return httpx.Response(200, json={"id": 99})
+        if "/api/sync/sessions/" in path:
+            return httpx.Response(
+                200,
+                json={
+                    "session": {
+                        "id": 50,
+                        "device_id": "device-1",
+                        "user_id": 1,
+                        "status": "completed",
+                        "initiated_at": "2026-12-11T00:00:00Z",
+                        "operations_planned": 1,
+                        "operations_completed": 1,
+                        "operations_failed": 0,
+                        "created_at": "2026-12-11T00:00:00Z",
+                        "updated_at": "2026-12-11T00:00:00Z",
+                    }
+                },
+            )
+        return httpx.Response(404, json={})
+
+    return handler
+
+
+def _run_slot_conflict(
+    tmp_path: Path, strategy: str, action: str = "upload"
+) -> tuple[Any, list[str]]:
+    config = make_config(tmp_path, conflict_strategy=strategy)
+    root = Path(config.emudeck.saves_path) / "retroarch/saves"
+    root.mkdir(parents=True)
+    (root / "Mario.sav").write_bytes(b"local-data")
+    posts: list[str] = []
+    client = RommApiClient(
+        config, transport=httpx.MockTransport(_slot_conflict_romm(action, posts))
+    )
+    preview = build_save_sync_preview(config, client)
+    result = execute_save_sync_preview(config, client, preview, is_interactive=False)
+    client.close()
+    return result, posts
+
+
+def test_upload_refused_for_a_newer_slot_is_retried_with_overwrite_when_local_wins(
+    tmp_path: Path,
+) -> None:
+    result, posts = _run_slot_conflict(tmp_path, "local_wins")
+
+    assert posts == ["false", "true"]
+    assert (result.executed, result.failed) == (1, 0)
+
+
+def test_upload_refused_for_a_newer_slot_is_not_overwritten_when_server_wins(
+    tmp_path: Path,
+) -> None:
+    result, posts = _run_slot_conflict(tmp_path, "server_wins")
+
+    assert posts == ["false"]
+    assert result.failed == 1
+    assert "not overwritten" in result.details[0][2]
+
+
+def test_conflict_resolved_as_local_wins_uploads_with_overwrite_at_once(tmp_path: Path) -> None:
+    result, posts = _run_slot_conflict(tmp_path, "local_wins", action="conflict")
+
+    assert posts == ["true"]
+    assert (result.executed, result.failed) == (1, 0)

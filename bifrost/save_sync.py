@@ -7,9 +7,12 @@ import logging
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 from bifrost.api.client import RommApiClient
 from bifrost.api.models import (
@@ -470,6 +473,44 @@ def _resolve_conflict_action(
         rom_id,
     )
     return "upload"
+
+
+def _upload_resolving_slot_conflict(
+    upload: Callable[..., dict[str, Any]],
+    operation: SyncOperationSchema,
+    config: AppConfig,
+    is_interactive: bool,
+    force: bool,
+) -> dict[str, Any]:
+    """Run ``upload(overwrite=...)``; on RomM's "slot has a newer save" 409 settle it
+    like any other conflict instead of failing every sync from then on.
+
+    RomM refuses a plain upload when the slot changed since this device last synced it
+    (a device with no sync history included), and only ``overwrite=True`` adds the new
+    version. ``force`` is set for a conflict already resolved as local-wins. Otherwise the
+    configured ``conflict_strategy`` decides; ``server_wins`` leaves the server copy alone.
+    A 409 for a save held by a snapshot or sync channel is not this case and is re-raised.
+    """
+    try:
+        return upload(overwrite=force)
+    except ApiError as exc:
+        if force or exc.http_status != 409 or "newer save" not in str(exc).lower():
+            raise
+        action = _resolve_conflict_action(
+            config.sync.conflict_strategy, is_interactive, operation.file_name, operation.rom_id
+        )
+        if action != "upload":
+            raise ApiError(
+                f"{operation.file_name}: the server has a newer save and conflict_strategy "
+                f"is {config.sync.conflict_strategy!r}; not overwritten.",
+                http_status=409,
+            ) from exc
+        _log.warning(
+            "slot has a newer save for %s (rom_id=%d); uploading as a new version",
+            operation.file_name,
+            operation.rom_id,
+        )
+        return upload(overwrite=True)
 
 
 def _lookup_local_file_for_operation(
@@ -1046,6 +1087,8 @@ def execute_save_sync_preview(
     )
 
     for raw_op in selected_ops:
+        # A conflict already resolved as local-wins uploads over the server's newer copy.
+        force_upload = False
         # Resolve conflicts to a concrete upload/download/skip action
         if raw_op.action == "conflict":
             if conflict_overrides and raw_op.file_name in conflict_overrides:
@@ -1061,6 +1104,7 @@ def execute_save_sync_preview(
                 skipped += 1
                 details.append(("conflict", raw_op.file_name, "skipped (conflict unresolved)"))
                 continue
+            force_upload = resolved_action == "upload"
             operation = SyncOperationSchema(
                 action=resolved_action,
                 rom_id=raw_op.rom_id,
@@ -1100,18 +1144,24 @@ def execute_save_sync_preview(
                                 ("upload", operation.file_name, "linked (already on server)")
                             )
                         else:
-                            client.upload_save_file(
-                                rom_id=operation.rom_id,
-                                save_path=packed,
-                                device_id=preview.device_id,
-                                session_id=preview.session_id,
-                                save_id=None,
-                                overwrite=False,
-                                autocleanup=config.sync.autocleanup,
-                                autocleanup_limit=config.sync.autocleanup_limit,
-                                emulator=operation.emulator or "pcsx2",
-                                slot=operation.slot or config.sync.slot,
-                                upload_file_name=packed.name,
+                            _upload_resolving_slot_conflict(
+                                partial(
+                                    client.upload_save_file,
+                                    rom_id=operation.rom_id,
+                                    save_path=packed,
+                                    device_id=preview.device_id,
+                                    session_id=preview.session_id,
+                                    save_id=None,
+                                    autocleanup=config.sync.autocleanup,
+                                    autocleanup_limit=config.sync.autocleanup_limit,
+                                    emulator=operation.emulator or "pcsx2",
+                                    slot=operation.slot or config.sync.slot,
+                                    upload_file_name=packed.name,
+                                ),
+                                operation,
+                                config,
+                                is_interactive,
+                                force_upload,
                             )
                             details.append(("upload", operation.file_name, "ok"))
                     completed += 1
@@ -1153,18 +1203,24 @@ def execute_save_sync_preview(
                     continue
 
                 try:
-                    client.upload_save_file(
-                        rom_id=operation.rom_id,
-                        save_path=local_file.path,
-                        device_id=preview.device_id,
-                        session_id=preview.session_id,
-                        save_id=None,  # always POST → create new save version
-                        overwrite=False,
-                        autocleanup=_do_autocleanup,
-                        autocleanup_limit=_autocleanup_limit,
-                        emulator=_emulator,
-                        slot=_slot,
-                        upload_file_name=_upload_name,
+                    _upload_resolving_slot_conflict(
+                        partial(
+                            client.upload_save_file,
+                            rom_id=operation.rom_id,
+                            save_path=local_file.path,
+                            device_id=preview.device_id,
+                            session_id=preview.session_id,
+                            save_id=None,  # always POST → create new save version
+                            autocleanup=_do_autocleanup,
+                            autocleanup_limit=_autocleanup_limit,
+                            emulator=_emulator,
+                            slot=_slot,
+                            upload_file_name=_upload_name,
+                        ),
+                        operation,
+                        config,
+                        is_interactive,
+                        force_upload,
                     )
                 except ApiError as exc:
                     # Legacy workaround: some RomM builds return 500 on POST when a save
