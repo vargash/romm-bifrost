@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from bifrost.gui.inputs import Action, Event
 
@@ -14,7 +13,6 @@ class Tile:
     label: str
     description: str
     enabled: bool = True
-    avatar: Path | None = None  # a picture to show on the tile (user picker)
 
 
 TILES = (
@@ -23,7 +21,7 @@ TILES = (
     Tile("sync", "Sync", "Library, gamelists and saves"),
     Tile("services", "Services", "Timers and ES-DE hooks"),
     Tile("maintenance", "Maintenance", "Diagnostics, cache, scan"),
-    Tile("users", "Users", "Who is playing; saves follow the user"),
+    Tile("users", "Users", "Who is playing"),
 )
 COLUMNS = 3
 
@@ -33,10 +31,7 @@ class HomeScreen:
 
     mode = "home"
 
-    def __init__(
-        self, tiles: tuple[Tile, ...] = TILES, columns: int = COLUMNS, title: str = "Home"
-    ) -> None:
-        self.title = title
+    def __init__(self, tiles: tuple[Tile, ...] = TILES, columns: int = COLUMNS) -> None:
         self.notice = ""  # a short result shown in the header, e.g. who is playing now
         self.tiles = tiles
         self.columns = columns

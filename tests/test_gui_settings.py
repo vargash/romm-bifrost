@@ -293,6 +293,7 @@ def test_every_screen_renders_and_home_opens_settings(sdl, tmp_path: Path) -> No
 
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
+        app.UiFont(sdl, 64),
         app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
     )
     settings = _screen([])
@@ -328,6 +329,7 @@ def test_action_screens_render_in_every_mode(sdl) -> None:  # type: ignore[no-un
 
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
+        app.UiFont(sdl, 64),
         app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
     )
     screen = ActionScreen("Sync", (Command("Apply", "Writes", ("sync",), confirm=True),), lambda c: Done())
@@ -366,6 +368,7 @@ def test_table_browser_renders_filter_rows_detail_and_search(sdl) -> None:  # ty
 
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
+        app.UiFont(sdl, 64),
         app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
     )
     screen = ActionScreen("Sync", (Command("Preview", "x", ("sync",)),), lambda c: Runner())
