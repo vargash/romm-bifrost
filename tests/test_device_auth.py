@@ -83,6 +83,7 @@ def test_wait_polls_until_approved() -> None:
         "http://romm.local", REQUEST, transport=transport, sleep=sleeps.append, monotonic=lambda: 0
     )
     assert (result.access_token, result.device_id) == ("rmm_abc", "dev-1")
+    assert result.token_id == 1
     assert sleeps == [2, 7]  # slow_down adds 5 seconds
 
 

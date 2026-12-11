@@ -861,6 +861,15 @@ class RommApiClient:
         username = self.current_user().get("username")
         return username if isinstance(username, str) and username else None
 
+    def list_client_tokens(self) -> list[dict[str, Any]]:
+        """GET /api/client-tokens: the caller's tokens (its device's only, if device-bound)."""
+        data = self._request_json("GET", "/api/client-tokens")
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+    def revoke_client_token(self, token_id: int) -> None:
+        """DELETE /api/client-tokens/{id}: a client token can always revoke itself."""
+        self._request("DELETE", f"/api/client-tokens/{token_id}")
+
     def download_user_avatar(self, user_id: int) -> bytes | None:
         """GET /api/users/{id}/avatar: the image, or None when the user has none."""
         try:

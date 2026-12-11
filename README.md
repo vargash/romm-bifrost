@@ -164,6 +164,14 @@ queued and every later `save sync` retries it. A queued file is only deleted onc
 that conflicts with a newer one on the server stays queued instead of overwriting it. `profile list` shows
 how many saves each user has queued.
 
+`bifrost profile remove NAME` removes a user safely: their queued saves are sent first with their own login
+(if any cannot be sent nothing is removed, unless `--discard-saves`), their login is then revoked on RomM
+(`DELETE /api/client-tokens/{id}`; a token can always revoke itself), and only then is the profile deleted. If
+RomM cannot be reached the profile is still removed and the revocation is kept in a private file and retried by
+every later `save sync`; `bifrost doctor` shows saves waiting and logins still to revoke. The id of the token is
+stored with profiles created through device authorization; for older profiles the tokens RomM lists for that
+user's device are revoked, and a manual token with no known id is left for you to revoke in RomM's web UI.
+
 The GUI has a **Users** tile and `bifrost gui --pick-user`: one tile per user, with their RomM profile picture
 (or their initial), the one playing marked. Choosing a tile switches user at once; with `--pick-user` the window
 then closes, ready to be shown before the frontend. Pictures are downloaded with each user's own login when the

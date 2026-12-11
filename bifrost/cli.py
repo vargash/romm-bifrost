@@ -85,7 +85,6 @@ from bifrost.profile_store import (
     default_profile,
     list_profiles,
     profile_name_from_username,
-    remove_profile,
     save_profile,
     selectable_profiles,
     set_active_profile,
@@ -93,6 +92,7 @@ from bifrost.profile_store import (
     validate_name,
 )
 from bifrost.report import ReportTable, ask, confirm, is_interactive, make_console, row_limit
+from bifrost.revocation import load_owed, pay_owed
 from bifrost.save_sync import build_save_sync_preview, execute_save_sync_preview
 from bifrost.saves.profiles import PROFILES, find_compatible_profile, resolve_core_mapping
 from bifrost.symlink_manager import (
@@ -112,6 +112,7 @@ from bifrost.symlink_manager import (
     plan_stale_removals_from_deleted_ids,
     plan_symlink_operations,
 )
+from bifrost.users import remove_user
 
 EXIT_OK = 0
 EXIT_CONFIG_ERROR = 2
@@ -372,7 +373,9 @@ def profile_add(name: str, client_token: str | None, config_path: Path | None) -
         credentials = ProfileCredentials(client_token.strip())
     else:
         authorized = _authorize_device(console, config.file_romm.url)
-        credentials = ProfileCredentials(authorized.access_token, authorized.device_id)
+        credentials = ProfileCredentials(
+            authorized.access_token, authorized.device_id, authorized.token_id
+        )
     try:
         save_profile(resolved_path, name, credentials)
         refresh_avatar(resolved_path, name, force=True)
@@ -444,21 +447,43 @@ def _switch_profile(console: Console, config_path: Path, name: str) -> None:
         )
 
 
-@profile.command(name="remove", help="Delete a profile (not the active one).")
+@profile.command(
+    name="remove",
+    help="Delete a profile (not the active one): its saves are sent first and its login revoked.",
+)
 @click.argument("name")
 @click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+@click.option(
+    "--discard-saves",
+    is_flag=True,
+    help="Remove even if some of the user's queued saves cannot be sent; they are deleted.",
+)
 @config_path_option
-def profile_remove(name: str, yes: bool, config_path: Path | None) -> None:
+def profile_remove(name: str, yes: bool, discard_saves: bool, config_path: Path | None) -> None:
     console = make_console()
     resolved_path = config_path or default_config_path()
-    if not yes and not confirm(f"Delete profile '{name}' and its stored login", default=False):
+    if not yes and not confirm(
+        f"Remove user '{name}': send their saves, revoke their RomM login, delete the profile",
+        default=False,
+    ):
         raise SystemExit(EXIT_OK)
     try:
-        remove_profile(resolved_path, name)
+        result = remove_user(resolved_path, name, discard_saves=discard_saves)
     except ConfigError as exc:
         console.print(f"[red]Configuration error:[/red] {exc}")
         raise SystemExit(EXIT_CONFIG_ERROR) from exc
     console.print(f"Profile '{name}' removed.")
+    if result.sent is not None:
+        console.print(f"  Saves sent: {result.sent.sent} upload(s).")
+    if result.discarded:
+        console.print(f"[yellow]  {result.discarded} queued save(s) discarded.[/yellow]")
+    if result.revoked:
+        console.print("  Login revoked on RomM.")
+    else:
+        console.print(
+            "[yellow]  RomM could not be reached: the login stays valid until a later "
+            "sync revokes it.[/yellow]"
+        )
 
 
 @main.group(
@@ -2240,6 +2265,9 @@ def save_sync(
 
     if apply and on_event in (None, "startup"):
         refresh_avatar(resolved_path, config.profile)  # once a day at most
+        revoked, owed = pay_owed(resolved_path)  # logins of removed users still to revoke
+        if revoked or owed:
+            _cli_log.info("revocations of removed users: %d done, %d still owed", revoked, owed)
         # Other users' parked saves go out with their own login; never blocks this run.
         for owner, outcome in flush_pending(resolved_path, skip=config.profile).items():
             if isinstance(outcome, str):
@@ -2806,7 +2834,11 @@ def setup(
             save_profile(
                 resolved_path,
                 chosen_profile,
-                ProfileCredentials(config.romm.client_token, config.romm.device_id),
+                ProfileCredentials(
+                    config.romm.client_token,
+                    config.romm.device_id,
+                    authorized.token_id if authorized else None,
+                ),
             )
             set_active_profile(resolved_path, chosen_profile)
             set_default_profile(resolved_path, chosen_profile)
@@ -2956,6 +2988,24 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
             f"{system}: {len(names)} link(s) hidden by ES-DE",
             f"{sample}. Add their extensions to the system in es_systems.xml.",
         )
+
+    # ── 3b. Users: queued saves and logins still to revoke ───────────────
+    console.print("\n[bold]Users[/bold]")
+    queued_by_user = {
+        name: len(queued_files(outbox_root(resolved_path, name)))
+        for name in selectable_profiles(resolved_path)
+    }
+    waiting = {name: count for name, count in queued_by_user.items() if count}
+    if waiting:
+        _warn(
+            "Saves waiting to be sent",
+            ", ".join(f"{name}: {count}" for name, count in waiting.items()),
+        )
+    else:
+        _ok("No saves waiting in a user's queue")
+    owed_logins = len(load_owed(resolved_path))
+    if owed_logins:
+        _warn("Logins of removed users not yet revoked", f"{owed_logins}; retried by save sync")
 
     # ── 3c. GUI launcher ─────────────────────────────────────────────────
     console.print("\n[bold]GUI launcher[/bold]")

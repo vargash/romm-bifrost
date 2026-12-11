@@ -38,6 +38,7 @@ _NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 class ProfileCredentials:
     client_token: str
     device_id: str = ""
+    token_id: int | None = None  # RomM's id of the token, when known (device authorization)
 
 
 def profiles_dir(config_path: Path) -> Path:
@@ -119,7 +120,12 @@ def load_profile(config_path: Path, name: str) -> ProfileCredentials:
         raise ConfigError(f"Profile {name!r} is unreadable: {path}") from exc
     if not token.startswith("rmm_"):
         raise ConfigError(f"Profile {name!r}: client_token must start with 'rmm_'.")
-    return ProfileCredentials(client_token=token, device_id=str(romm.get("device_id", "")))
+    token_id = romm.get("token_id")
+    return ProfileCredentials(
+        client_token=token,
+        device_id=str(romm.get("device_id", "")),
+        token_id=token_id if isinstance(token_id, int) else None,
+    )
 
 
 def save_profile(config_path: Path, name: str, credentials: ProfileCredentials) -> Path:
@@ -138,6 +144,7 @@ def save_profile(config_path: Path, name: str, credentials: ProfileCredentials) 
                 "romm": {
                     "client_token": credentials.client_token,
                     "device_id": credentials.device_id,
+                    **({"token_id": credentials.token_id} if credentials.token_id else {}),
                 }
             }
         ),
@@ -145,7 +152,8 @@ def save_profile(config_path: Path, name: str, credentials: ProfileCredentials) 
     return path
 
 
-def remove_profile(config_path: Path, name: str) -> None:
+def check_removable(config_path: Path, name: str) -> None:
+    """Raise ConfigError unless profile ``name`` may be deleted."""
     if name == DEFAULT_PROFILE:
         raise ConfigError("The default profile lives in config.toml and cannot be removed.")
     if name not in list_profiles(config_path):
@@ -156,6 +164,11 @@ def remove_profile(config_path: Path, name: str) -> None:
         raise ConfigError(
             f"Profile {name!r} is the default. Pick another with 'bifrost profile use --default'."
         )
+
+
+def remove_profile(config_path: Path, name: str) -> None:
+    """Delete a profile's folder (login, picture and queued saves). Does not revoke the token."""
+    check_removable(config_path, name)
     shutil.rmtree(profile_dir(config_path, name))
 
 
