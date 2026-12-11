@@ -13,7 +13,7 @@ def test_run_sync_invokes_multi_token_command_as_separate_argv(monkeypatch) -> N
     filename containing spaces and always failed with FileNotFoundError. It
     must be passed as a real argv prefix so each token is a separate arg.
     """
-    monkeypatch.setattr(watcher, "_last_sync_time", 0.0)
+    monkeypatch.setattr(watcher, "_last_sync_time", float("-inf"))
     captured: dict[str, Any] = {}
 
     def fake_run(cmd_args, **kwargs):  # noqa: ANN001
@@ -28,7 +28,7 @@ def test_run_sync_invokes_multi_token_command_as_separate_argv(monkeypatch) -> N
 
 
 def test_run_sync_single_token_command(monkeypatch) -> None:
-    monkeypatch.setattr(watcher, "_last_sync_time", 0.0)
+    monkeypatch.setattr(watcher, "_last_sync_time", float("-inf"))
     captured: dict[str, Any] = {}
 
     def fake_run(cmd_args, **kwargs):  # noqa: ANN001
