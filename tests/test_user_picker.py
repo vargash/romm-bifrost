@@ -209,3 +209,83 @@ def test_session_start_never_blocks_the_frontend(
     (config_path.parent / "profiles/luca/profile.toml").unlink()  # one user left
     assert _session(config_path).exit_code == 0
     assert calls == []  # nobody to choose from: no screen
+
+
+def _exec_spy(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    started: list[list[str]] = []
+    monkeypatch.setattr("os.execvp", lambda file, args: started.append(list(args)))
+    return started
+
+
+def test_session_start_then_starts_the_frontend_after_a_choice(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_picker(monkeypatch, None)
+    started = _exec_spy(monkeypatch)
+
+    result = _session(config_path, "--then", '"/opt/es de/ES-DE.AppImage" --fullscreen')
+
+    assert result.exit_code == 0
+    assert started == [["/opt/es de/ES-DE.AppImage", "--fullscreen"]]
+
+
+def test_session_start_then_runs_even_when_no_question_is_asked(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _fake_picker(monkeypatch, None)
+    started = _exec_spy(monkeypatch)
+    (config_path.parent / "profiles/luca/profile.toml").unlink()  # one user left
+
+    _session(config_path, "--then", "frontend --x")
+
+    assert calls == [] and started == [["frontend", "--x"]]
+
+
+def test_session_start_then_is_not_started_on_power_off(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_picker(monkeypatch, "poweroff")
+    started = _exec_spy(monkeypatch)
+
+    result = _session(config_path, "--with-power-off", "--then", "frontend")
+
+    assert result.exit_code == 10 and started == []
+
+
+def test_session_start_then_with_a_missing_command_fails_clearly(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_picker(monkeypatch, None)
+
+    result = _session(config_path, "--then", "/nonexistent/frontend")
+
+    assert result.exit_code == 2
+
+
+def test_desktop_entry_is_written_quoted_and_removed(tmp_path: Path) -> None:
+    from bifrost import session
+
+    path = session.install(
+        tmp_path, ["/opt/my tools/bifrost"], '"/opt/es de/ES-DE" --fullscreen', "ES-DE (user)", True
+    )
+
+    text = path.read_text(encoding="utf-8")
+    assert (
+        'Exec="/opt/my tools/bifrost" session start --then "\\"/opt/es de/ES-DE\\" --fullscreen"'
+        in text
+    )
+    assert text.rstrip().endswith("Categories=Game;") and "--with-power-off" in text
+    assert session.is_managed(path)
+    assert session.remove(tmp_path) == path and session.remove(tmp_path) is None
+
+
+def test_desktop_entry_never_replaces_or_removes_a_foreign_file(tmp_path: Path) -> None:
+    from bifrost import session
+
+    (tmp_path / session.ENTRY_NAME).write_text("mine", encoding="utf-8")
+
+    with pytest.raises(session.DesktopEntryError):
+        session.install(tmp_path, ["bifrost"], "frontend", "x")
+    with pytest.raises(session.DesktopEntryError):
+        session.remove(tmp_path)
+    assert (tmp_path / session.ENTRY_NAME).read_text(encoding="utf-8") == "mine"

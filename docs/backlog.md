@@ -55,7 +55,7 @@ Ideas for running Bifrost on a machine that is used as a living-room console, sh
 
 > Started: the GUI has a Users tile and a "Who's playing?" picker with each user's RomM picture. `bifrost session start [--with-power-off]` shows it before the frontend (exit 10 = Power off chosen). Still missing: installing it in the session script of a handheld/mini PC, repeating it after quit/resume/idle, and the QR enrolment screen.
 >
-> Known gap: `session start` only shows the picker and exits; it does not start the frontend, so run from a terminal (or a desktop launcher) nothing follows the choice. A `--then COMMAND` option (run it after a choice, skip it on Power off) and a `session install-desktop` that writes a `.desktop` entry would close it for setups without a session script.
+> Done: `session start --then COMMAND` starts the frontend after the choice, and `session install-desktop` writes a desktop entry for it.
 
 - **User picker before the frontend.** A small full-screen program, driven by the controller, runs from the session start script before ES-DE. There is no default user: the frontend starts only after a choice. It runs again after the frontend quits, after resume from suspend and after an idle timeout. This replaces an ES-DE custom system for switching, which is optional and so lets the default win.
 - **Hotkey daemon.** Reads controllers from evdev independently of the emulator in front. A chord opens a menu of generic actions: close the game, pause and resume (`SIGSTOP`/`SIGCONT`), switch user (with the forced push), volume, system info.
@@ -111,6 +111,26 @@ Order proposed after comparing with other RomM clients and measuring a first run
 
 Dependencies: 5 and 6 come before 15; 8 before 9; 9 and 10 before 13; 9 before 12; 2 before 11.
 
+### Order from 2026-12-11, what is left
+
+Items 7, 8 and 9 are done and 10 is mostly done (0.8.0). The rest, in the order proposed after that release:
+
+1. **Close what is half done** (hours each, low risk):
+   - 16. The `409 Slot has a newer save since your last sync` on a PS1 `.zip` save; cause not yet known, and it touches the core of the sync.
+   - 17. ~~Measure the slow ES-DE start-up~~ **Done**: the hook costs about 0.3 s when nothing changed; the time is ES-DE parsing gamelists and loading the theme (see "ES-DE start-up looks slow" below). No change to the hook needed.
+   - 18. ~~`session start --then COMMAND` and `session install-desktop`~~ **Done**: `--then` starts the frontend after the choice (also when no question is asked, never on Power off); `install-desktop` / `uninstall-desktop` write and remove a `.desktop` entry.
+   - 19. Real-user tests of the save queue and the picker on the console machine, which needs a second user there (`profile add NAME --device-auth`).
+   - 20. Revoke a user's tokens on RomM when removing the profile (`DELETE /api/client-tokens/{id}`, retried later when offline). `profile remove` only deletes local files today, so the token stays valid on the server. Related: send the user's queued saves first and say so if any cannot be sent.
+2. **Item 3**: Ethernet test and benchmark; they decide what follows.
+3. **Item 2, the rest**: Cemu (Native), BigPEmu, Model 2 and Xenia still go through the manager's wrapper scripts.
+4. **Item 11**: emulator manifest. Keep it generic, valid on any desktop, not tied to one machine.
+5. **Items 5 and 6**: provisioning and rollback. Bifrost provides the manifest and install commands; rebuilding a particular machine stays outside Bifrost, in that machine's own configuration repository.
+6. **Item 12**: native save channels and snapshots, once profiles and the picker have had real use.
+7. **Item 13**: hotkey daemon and overlay.
+8. **Items 14 and 15**: low priority.
+
+Ideas noted, not scheduled: an optional PIN for the first (owner) user, asked before adding or removing users, changing the RomM server or switching back to the owner. It is family-level access control, not security.
+
 ## Measurements to take before deciding
 
 On the target machine, with real gameplay, not menus:
@@ -126,7 +146,7 @@ Results so far (2026-12-10/11):
 
 Still to do:
 
-- **ES-DE start-up looks slow (reported 2026-12-11, not measured).** The `startup` hook (`10-bifrost-sync.sh`) runs `timeout 15 bifrost sync --apply --incremental` in the foreground, so ES-DE can wait up to 15 s for it; the other two commands in that script are already in the background. On this CPU the Python start and imports alone take about 3 s (see the hook cost above). To check: time ES-DE's start-up with the hook enabled and disabled; if the foreground sync is the cause, run it in the background too (the gamelist is read at start-up, so a sync that finishes later only shows at the next start, which needs weighing). Also compare with the EmuDeck wrapper's own start-up work on the same machine.
+- **ES-DE start-up looks slow (reported 2026-12-11; measured the same day, the hook is not the cause).** ES-DE's own log on the desktop: 25 s and 40 s for two starts. About 7 s (warm disk cache) to 22 s (cold) go to parsing the 27 gamelists with 8,921 games, and about 17 s to loading the `iconic-es-de` theme at 2560x1440. The `startup` hook (`10-bifrost-sync.sh`) runs `timeout 15 bifrost sync --apply --incremental` in the foreground; with nothing new it takes 0.3 s (three runs, 0.26-0.29 s), so the hook adds under a second when the library is unchanged. Not measured: the hook while a delta has to be fetched (bounded by the 15 s timeout), and ES-DE with the hook disabled; both would only matter after a long offline period. Where the time goes is the size of the gamelists and the theme, not Bifrost; trying another theme or fewer systems on the home screen is the lever.
 - N64 in game, Saturn in game, Xbox as an upper bound (expected CPU-bound: one core was pegged in a loading test).
 - One short WiFi confirmation run (cable unplugged) for retries and jitter.
 - Cost of the frontend process while a game runs, with and without pausing it.

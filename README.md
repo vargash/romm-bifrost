@@ -182,7 +182,18 @@ bifrost session start --with-power-off
 # ... start the frontend as usual
 ```
 
-On a desktop, run it from a launcher or autostart entry before the frontend, without `--with-power-off`. Directory-based saves (e.g. PS2 memory card folders) are not moved.
+`--then COMMAND` starts the frontend itself once a user is chosen (it replaces the `session start` process, and
+is not started when Power off was chosen). It also runs when the question is skipped, so it is a safe single
+entry point:
+
+```sh
+bifrost session start --then '"$HOME/Applications/ES-DE.AppImage" --fullscreen'
+```
+
+On a desktop, `bifrost session install-desktop --then '<frontend command>' [--name TITLE]` writes
+`~/.local/share/applications/bifrost-session.desktop`, an application-menu entry that asks and then starts the
+frontend; `bifrost session uninstall-desktop` removes it. A file of that name that Bifrost did not write is
+never replaced or removed. Directory-based saves (e.g. PS2 memory card folders) are not moved.
 
 ---
 
