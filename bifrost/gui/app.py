@@ -458,7 +458,7 @@ def _draw(
     state: Screen,
     layout: _Layout,
 ) -> None:
-    surface.fill(t.BG)
+    widgets.backdrop(pygame, surface)
     if isinstance(state, ActionScreen):
         _draw_actions(pygame, surface, fonts, state, layout)
         return
