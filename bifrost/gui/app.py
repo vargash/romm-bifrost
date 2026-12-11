@@ -1107,10 +1107,10 @@ def _draw_dialog(
     surface.blit(shade, (0, 0))
     panel = pygame.Rect(0, 0, min(760, width - 2 * t.MARGIN), height)
     panel.center = (width // 2, full_height // 2)
-    pygame.draw.rect(surface, t.SURFACE, panel, border_radius=t.RADIUS + 2)
-    pygame.draw.rect(surface, t.ACCENT, panel, width=2, border_radius=t.RADIUS + 2)
-    surface.blit(fonts.title.render(title, t.TEXT), (panel.x + 28, panel.y + 22))
-    y = panel.y + 88
+    widgets.panel(pygame, surface, panel, border=t.ACCENT, border_width=2, lift=10)
+    surface.fill(t.ACCENT, (panel.x + 28, panel.y + 24, 28, 4))
+    surface.blit(fonts.title.render(title, t.TEXT), (panel.x + 28, panel.y + 34))
+    y = panel.y + 100
     for index, line in enumerate(body):
         font = fonts.body if index == 0 else fonts.note
         color = t.TEXT if index == 0 else t.MUTED
@@ -1147,18 +1147,16 @@ def _draw_prompt(
             pygame, surface, fonts, "Question", lines[:3], [("A", "Yes"), ("B", "No")], 260
         )
     else:
-        panel = _draw_dialog(pygame, surface, fonts, "Question", lines[:3], [("A", "Select")], 290)
-        x, y = panel.x + 28, panel.y + 170
+        panel = _draw_dialog(pygame, surface, fonts, "Question", lines[:3], [("A", "Select")], 330)
+        x, y = panel.x + 28, panel.y + 176
         for index, choice in enumerate(prompt.choices):
             chip = fonts.body.render(choice, t.TEXT)
-            rect = pygame.Rect(x, y, chip.get_width() + 32, chip.get_height() + 12)
-            focused = index == state.choice
-            fill = t.ACCENT_DIM if focused else t.SURFACE_HI
-            pygame.draw.rect(surface, fill, rect, border_radius=8)
-            if focused:
-                pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=8)
-            surface.blit(chip, (rect.x + 16, rect.y + 6))
-            x = rect.right + 10
+            rect = pygame.Rect(x, y, chip.get_width() + 40, chip.get_height() + 16)
+            role = "primary" if index == state.choice else "neutral"
+            widgets.button(
+                pygame, surface, fonts.body, rect, choice, None, role, index == state.choice
+            )
+            x = rect.right + 14
 
 
 def _measurer(font: UiFont) -> Any:
@@ -1251,9 +1249,16 @@ def _draw_table_view(
             if rect.right > x1 - 200:
                 break
             focused = index == view.filter_index
-            pygame.draw.rect(surface, t.ACCENT_DIM if focused else t.SURFACE, rect, border_radius=8)
-            if focused:
-                pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=8)
+            widgets.panel(
+                pygame,
+                surface,
+                rect,
+                fill=t.ACCENT_DIM if focused else t.SURFACE,
+                border=t.ACCENT if focused else t.BORDER,
+                border_width=2 if focused else 1,
+                cut=6,
+                raised=False,
+            )
             surface.blit(chip, (rect.x + 12, rect.y + 5))
             x = rect.right + 8
     count = note.render(f"{len(view.view)} of {view.total} rows", t.MUTED)
@@ -1320,8 +1325,7 @@ def _draw_table_view(
 
     # Full selected row
     panel = pygame.Rect(x0, height - t.FOOTER_H - detail_h - 8, x1 - x0, detail_h)
-    pygame.draw.rect(surface, t.SURFACE, panel, border_radius=t.RADIUS)
-    pygame.draw.rect(surface, t.BORDER, panel, width=1, border_radius=t.RADIUS)
+    widgets.panel(pygame, surface, panel, raised=False)
     row = view.current
     if row is not None:
         label_w = max(font.size(name)[0] for name in view.table.columns) + 20
@@ -1397,16 +1401,16 @@ def _draw_text_editor(
     surface.blit(shade, (0, 0))
     panel = pygame.Rect(0, 0, min(880, width - 2 * t.MARGIN), min(520, height - 2 * t.MARGIN))
     panel.center = (width // 2, height // 2)
-    pygame.draw.rect(surface, t.SURFACE, panel, border_radius=t.RADIUS + 2)
-    pygame.draw.rect(surface, t.BORDER, panel, width=1, border_radius=t.RADIUS + 2)
+    widgets.panel(pygame, surface, panel, border=t.ACCENT, border_width=2, lift=10)
     surface.blit(
         fonts.note.render(_fit_end(fonts.note, label, panel.width - 48), t.MUTED),
         (panel.x + 24, panel.y + 18),
     )
     shown = "•" * len(osk.buffer) if secret else osk.buffer
     box = pygame.Rect(panel.x + 24, panel.y + 52, panel.width - 48, 52)
-    pygame.draw.rect(surface, t.BG, box, border_radius=t.RADIUS)
-    pygame.draw.rect(surface, t.ACCENT, box, width=2, border_radius=t.RADIUS)
+    widgets.panel(
+        pygame, surface, box, fill=t.BG, border=t.ACCENT, border_width=2, cut=8, raised=False
+    )
     typed = fonts.body.render(_fit(fonts.body, shown, box.width - 44), t.TEXT)
     surface.blit(typed, (box.x + 14, box.y + (box.height - typed.get_height()) // 2))
     caret_x = box.x + 16 + typed.get_width()
@@ -1426,10 +1430,15 @@ def _draw_text_editor(
             rect = pygame.Rect(x, top + row_index * (key_h + gap), key_w, key_h)
             layout.keys.append((row_index, col_index, rect))
             focused = (row_index, col_index) == (osk.row, osk.col)
-            pygame.draw.rect(
-                surface, t.ACCENT_DIM if focused else t.SURFACE_HI, rect, border_radius=8
+            widgets.panel(
+                pygame,
+                surface,
+                rect,
+                fill=t.ACCENT_DIM if focused else t.SURFACE_HI,
+                border=t.ACCENT if focused else t.BORDER,
+                border_width=2 if focused else 1,
+                cut=6,
+                raised=False,
             )
-            if focused:
-                pygame.draw.rect(surface, t.ACCENT, rect, width=2, border_radius=8)
             label_surface = fonts.body.render(key, t.TEXT)
             surface.blit(label_surface, label_surface.get_rect(center=rect.center))
