@@ -95,7 +95,7 @@ Order proposed after comparing with other RomM clients and measuring a first run
 | 5 | Complete idempotent provisioning (image step 1) | Days | High | Machine rebuilt with one command. Prerequisite for later items. |
 | 6 | Rollback with snapshots (image step 2) | 1-2 days | High | "Cannot be broken" without changing OS. |
 | 7 | ~~Small items from the lists above: `<sortname>`, `/simple` multi-disc lookup, now-playing heartbeat, sync sessions in `doctor`~~ **Done in PR #33** | Hours each | Low to medium | The heartbeat is sent once per launch; how long RomM keeps it visible is not verified. |
-| 8 | Device authorization with QR | 2-3 days | Medium, enables 9 | Already listed under RomM 5.5 ideas. |
+| 8 | ~~Device authorization with QR~~ **Done in PR #34** | 2-3 days | Medium, enables 9 | `bifrost setup --device-auth`; QR needs the optional `segno` package. Setup and approval confirmed on a real RomM; a sync with the issued token and its scopes is still to check. |
 | 9 | User profiles and the pending-save policy | 1-2 weeks | Highest | Fixes the shared-user problem. Decide the pending-save policy before coding. |
 | 10 | User picker before the frontend | 3-5 days | High with 9 | Without it the default profile wins. |
 | 11 | Emulator manifest, install and update, native layout | 1-2 weeks | Medium to high | Removes the dependency on the current emulator manager. The cost is the configuration snapshot. |
