@@ -226,6 +226,27 @@ def test_apply_gamelist_plan_uses_nested_metadata_fields(tmp_path: Path):
     assert "<rating>0.78</rating>" in xml
 
 
+def test_apply_gamelist_plan_writes_sortname_from_gamelist_metadata(tmp_path: Path):
+    config = make_config(tmp_path)
+
+    class Stub(StubClient):
+        def list_roms_raw(self, use_cache: bool = True):
+            return [
+                {
+                    "id": 10,
+                    "platform_id": 1,
+                    "fs_name": "Mario.nes",
+                    "name": "The Mario",
+                    "gamelist_metadata": {"sort_name": "Mario, The"},
+                }
+            ]
+
+    apply_gamelist_plan(config, Stub())
+
+    xml = (tmp_path / "gamelists" / "nes" / "gamelist.xml").read_text(encoding="utf-8")
+    assert "<sortname>Mario, The</sortname>" in xml
+
+
 def test_apply_gamelist_plan_prefers_top_level_metadata(tmp_path: Path):
     config = make_config(tmp_path)
 
