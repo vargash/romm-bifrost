@@ -109,3 +109,50 @@ def test_endpoint_in_live_spec(method: str, path: str) -> None:
         if m in {"get", "post", "put", "patch", "delete"}
     }
     assert (method, path) in live, f"{method} {path} is not in the live spec"
+
+
+# Client model -> response/request schema in the spec.
+MODEL_SCHEMAS: dict[str, str] = {
+    "PlatformSummary": "PlatformSchema",
+    "RomSummary": "SimpleRomSchema",
+    "DeviceSyncSchema": "DeviceSyncSchema",
+    "SaveSummary": "SaveSchema",
+    "StateSummary": "StateSchema",
+    "SyncOperationSchema": "SyncOperationSchema",
+    "SyncNegotiatePayload": "SyncNegotiatePayload",
+    "SyncNegotiateResponse": "SyncNegotiateResponse",
+    "SyncSessionSchema": "SyncSessionSchema",
+    "SyncCompletePayload": "SyncCompletePayload",
+    "SyncCompleteResponse": "SyncCompleteResponse",
+    "ClientSaveState": "ClientSaveState",
+    "DeviceCreatePayload": "DeviceCreatePayload",
+    "DeviceUpdatePayload": "DeviceUpdatePayload",
+    "StatsReturn": "StatsReturn",
+}
+
+# Model fields that are not in the spec of older releases. They are optional in
+# the model, so older servers simply omit them.
+FIELD_MIN_VERSION: dict[tuple[str, str], str] = {
+    ("StateSummary", "content_hash"): "5.5.2",
+    ("SyncNegotiateResponse", "total_delete"): "5.5.2",
+}
+# Filled in by Bifrost, never sent or received.
+LOCAL_FIELDS: dict[str, set[str]] = {"RomSummary": {"game_files"}}
+
+
+@pytest.mark.parametrize("version", ORDER)
+@pytest.mark.parametrize("model_name", MODEL_SCHEMAS)
+def test_model_fields_exist_in_spec(model_name: str, version: str) -> None:
+    from bifrost.api import models
+
+    schemas = json.loads(SPECS[version].read_text())["components"]["schemas"]
+    spec_fields = set(schemas[MODEL_SCHEMAS[model_name]]["properties"])
+    fields = set(getattr(models, model_name).model_fields) - LOCAL_FIELDS.get(model_name, set())
+    for field in list(fields):
+        first = FIELD_MIN_VERSION.get((model_name, field))
+        if first and ORDER.index(version) < ORDER.index(first):
+            fields.discard(field)
+    assert not fields - spec_fields, (
+        f"{model_name} has fields missing from {MODEL_SCHEMAS[model_name]} in RomM {version}: "
+        f"{sorted(fields - spec_fields)}"
+    )
