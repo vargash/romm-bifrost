@@ -47,6 +47,12 @@ from bifrost.config import (
     set_config_value,
     unknown_config_keys,
 )
+from bifrost.device_auth import (
+    DeviceAuthResult,
+    render_qr,
+    start_device_authorization,
+    wait_for_approval,
+)
 from bifrost.errors import ApiError, AuthenticationError, ConfigError, NetworkError
 from bifrost.gamelist import apply_gamelist_delta, apply_gamelist_plan, build_gamelist_plan
 from bifrost.locking import SaveSyncLockError, save_sync_lock
@@ -116,6 +122,38 @@ def _get_mac_address() -> str | None:
     if node >> 40 & 1:  # multicast bit set → random/fallback value, not a real MAC
         return None
     return ":".join(f"{(node >> (8 * i)) & 0xFF:02x}" for i in range(5, -1, -1))
+
+
+def _authorize_device(console: Console, url: str) -> DeviceAuthResult:
+    """Run the RomM device authorization flow, showing a link (and QR) to approve."""
+    hostname = sys_platform.node() or "bifrost"
+    try:
+        request = start_device_authorization(
+            url,
+            identifier=_get_mac_address() or hostname,
+            name=f"Bifrost on {hostname}",
+            client_name="bifrost",
+            platform=sys_platform.system().lower(),
+            client_version=_bifrost_version,
+        )
+        console.print("\nApprove this device in RomM:")
+        console.print(f"  [cyan]{request.verification_url_complete}[/cyan]")
+        console.print(
+            f"  or open {request.verification_url} and enter the code "
+            f"[bold]{request.user_code}[/bold]"
+        )
+        qr = render_qr(request.verification_url_complete)
+        if qr:
+            console.print(qr, highlight=False, markup=False)
+        else:
+            console.print("[dim]Install the 'qr' extra to show a QR code here.[/dim]")
+        console.print(f"Waiting for approval (up to {request.expires_in // 60} min)...")
+        result = wait_for_approval(url, request)
+    except (NetworkError, ApiError) as exc:
+        console.print(f"[red]API error:[/red] {exc}")
+        raise SystemExit(EXIT_API_ERROR) from exc
+    console.print("[green]Device authorized.[/green]")
+    return result
 
 
 def _abort_on_preflight(result: PreflightResult, console: Console) -> None:
@@ -2198,6 +2236,11 @@ def device_enroll(
     default=None,
     help="8-digit Device Pairing code from RomM UI.",
 )
+@click.option(
+    "--device-auth",
+    is_flag=True,
+    help="Authorize this device from the RomM web UI (link or QR code); also enrolls it.",
+)
 @config_path_option
 @click.option(
     "--skip-verify",
@@ -2234,6 +2277,7 @@ def setup(
     client_token: str | None,
     pair: bool,
     pair_code: str | None,
+    device_auth: bool,
     config_path: Path | None,
     skip_verify: bool,
     configure_paths: bool,
@@ -2268,6 +2312,7 @@ def setup(
             client_token,
             pair,
             pair_code,
+            device_auth,
             configure_paths,
             nas_library_path,
             nas_resources_path,
@@ -2289,8 +2334,14 @@ def setup(
         console.print("[bold cyan]Bifrost Setup[/bold cyan]")
         url_value = ask("RomM URL", default=default_url).strip().rstrip("/")
 
-        use_pairing = confirm("Use Device Pairing code", default=False)
-        if use_pairing:
+        authorized: DeviceAuthResult | None = None
+        if confirm("Authorize this device from the RomM web UI (link or QR code)", default=False):
+            authorized = _authorize_device(console, url_value)
+            token_value = authorized.access_token
+        use_pairing = authorized is None and confirm("Use Device Pairing code", default=False)
+        if authorized is not None:
+            pass
+        elif use_pairing:
             code_value = ask("RomM Pairing Code (8 digits)").strip()
             if not PAIRING_CODE_PATTERN.fullmatch(code_value):
                 console.print(
@@ -2337,11 +2388,21 @@ def setup(
             console.print("[red]Configuration error:[/red] Use either --pair or --token, not both.")
             raise SystemExit(EXIT_CONFIG_ERROR)
 
+        if device_auth and (pair or client_token):
+            console.print(
+                "[red]Configuration error:[/red] --device-auth cannot be combined with "
+                "--pair or --token."
+            )
+            raise SystemExit(EXIT_CONFIG_ERROR)
+
         if not pair and pair_code:
             console.print("[red]Configuration error:[/red] --pair-code requires --pair.")
             raise SystemExit(EXIT_CONFIG_ERROR)
 
-        if pair:
+        authorized = _authorize_device(console, url_value) if device_auth else None
+        if authorized is not None:
+            token_value = authorized.access_token
+        elif pair:
             code_value = (pair_code or ask("RomM Pairing Code (8 digits)")).strip()
             if not PAIRING_CODE_PATTERN.fullmatch(code_value):
                 console.print(
@@ -2393,7 +2454,7 @@ def setup(
         romm=RommConfig(
             url=url_value,
             client_token=token_value,
-            device_id=base_config.romm.device_id,
+            device_id=authorized.device_id if authorized else base_config.romm.device_id,
         ),
         nas=NasConfig(
             library_path=resolved_paths["nas_library"],
