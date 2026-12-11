@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, get_origin
 
 import tomli_w
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 from pydantic.fields import FieldInfo
 
 from bifrost.errors import ConfigError, ConfigPermissionError
@@ -24,7 +24,11 @@ class RommConfig(BaseModel):
 
     url: str = Field(description="Base URL of the RomM instance, e.g. http://192.168.1.x:8080.")
     client_token: str = Field(
-        min_length=5, description="RomM API client token (starts with 'rmm_')."
+        default="",
+        description=(
+            "RomM API client token (starts with 'rmm_'). Empty when every login is kept "
+            "in a user profile ('bifrost profile')."
+        ),
     )
     device_id: str = Field(
         default="", description="This device's RomM device id, set by 'bifrost setup'."
@@ -271,6 +275,24 @@ class AppConfig(BaseModel):
     output: OutputConfig = Field(default_factory=OutputConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
 
+    # The RomM credentials exactly as config.toml holds them, set only while a
+    # non-default user profile overlays its own token and device id. save_config
+    # writes these back so a profile's credentials never leak into config.toml.
+    _file_romm: RommConfig | None = PrivateAttr(default=None)
+    _profile: str | None = PrivateAttr(default=None)
+
+    @property
+    def profile(self) -> str:
+        """Name of the user profile this config was loaded for."""
+        from bifrost.profile_store import DEFAULT_PROFILE
+
+        return self._profile or DEFAULT_PROFILE
+
+    @property
+    def file_romm(self) -> RommConfig:
+        """RomM settings as stored in config.toml (the ``default`` profile)."""
+        return self._file_romm or self.romm
+
 
 def default_config_path() -> Path:
     """Return default config path following XDG base directory conventions."""
@@ -406,8 +428,12 @@ def _parse_config(data: dict[str, Any]) -> AppConfig:
         raise ConfigError(f"Invalid configuration: {exc}") from exc
 
 
-def load_config(path: Path | None = None) -> AppConfig:
-    """Load and validate configuration from TOML file."""
+def load_config(path: Path | None = None, *, require_login: bool = True) -> AppConfig:
+    """Load and validate configuration from TOML file.
+
+    ``require_login=False`` accepts a config with no RomM login yet, for the commands
+    that create one (``profile add``).
+    """
 
 
     config_path = path or default_config_path()
@@ -421,10 +447,38 @@ def load_config(path: Path | None = None) -> AppConfig:
     with config_path.open("rb") as handle:
         data = tomllib.load(handle)
 
-    config = _parse_config(data)
+    config = _overlay_active_profile(_parse_config(data), config_path)
+    if not config.romm.client_token:
+        if not require_login:
+            return config
+        raise ConfigError(
+            "No RomM login configured. Run 'bifrost setup' or 'bifrost profile add <name>'."
+        )
     if not config.romm.client_token.startswith("rmm_"):
         raise ConfigError("romm.client_token must start with 'rmm_'.")
     return config
+
+
+def _overlay_active_profile(config: AppConfig, config_path: Path) -> AppConfig:
+    from bifrost.profile_store import DEFAULT_PROFILE, active_profile, load_profile
+
+    name = active_profile(config_path)
+    if name == DEFAULT_PROFILE:
+        return config
+    credentials = load_profile(config_path, name)
+    overlaid = config.model_copy(
+        update={
+            "romm": config.romm.model_copy(
+                update={
+                    "client_token": credentials.client_token,
+                    "device_id": credentials.device_id,
+                }
+            )
+        }
+    )
+    overlaid._file_romm = config.romm
+    overlaid._profile = name
+    return overlaid
 
 
 def save_config(config: AppConfig, path: Path | None = None) -> Path:
@@ -436,6 +490,8 @@ def save_config(config: AppConfig, path: Path | None = None) -> Path:
     # exclude_none: TOML has no null literal. CoreMapping.expected_size_bytes is the
     # only nullable field in AppConfig; omitting it when unset round-trips fine since
     # pydantic already defaults a missing field to None on load.
+    if config._file_romm is not None:
+        config = config.model_copy(update={"romm": config._file_romm})
     serialized = tomli_w.dumps(config.model_dump(mode="python", exclude_none=True))
     config_path.write_text(serialized, encoding="utf-8")
 

@@ -78,3 +78,62 @@ device_id = ""
     cfg = load_config(config_path)
     assert cfg.romm.device_id == "device-123"
     assert "Device enrollment saved to config" in result.output
+
+
+def test_device_enroll_with_active_profile_stores_device_in_the_profile(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from bifrost.profile_store import (
+        ProfileCredentials,
+        load_profile,
+        save_profile,
+        set_active_profile,
+    )
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        '[romm]\nurl = "http://romm.local"\nclient_token = "rmm_default"\ndevice_id = ""\n',
+        encoding="utf-8",
+    )
+    config_path.chmod(0o600)
+    save_profile(config_path, "anna", ProfileCredentials("rmm_anna"))
+    set_active_profile(config_path, "anna")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/devices" and request.method == "POST":
+            return httpx.Response(
+                200,
+                json={"device_id": "dev-anna", "name": "x", "created_at": "2026-06-19T10:00:00Z"},
+            )
+        return httpx.Response(404, json={})
+
+    original_init = httpx.Client.__init__
+
+    def patched_init(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx.MockTransport(handler)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "__init__", patched_init)
+
+    result = CliRunner().invoke(
+        main,
+        [
+            "device-enroll",
+            "--config",
+            str(config_path),
+            "--name",
+            "Rig",
+            "--platform",
+            "linux",
+            "--client",
+            "bifrost",
+            "--client-version",
+            "1",
+            "--hostname",
+            "h",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert load_profile(config_path, "anna").device_id == "dev-anna"
+    assert 'device_id = ""' in config_path.read_text(encoding="utf-8")

@@ -70,6 +70,20 @@ from bifrost.preflight import (
     run_save_preflight,
     run_sync_preflight,
 )
+from bifrost.profile_store import (
+    DEFAULT_PROFILE,
+    ProfileCredentials,
+    active_profile,
+    default_profile,
+    list_profiles,
+    load_profile,
+    profile_name_from_username,
+    remove_profile,
+    save_profile,
+    set_active_profile,
+    set_default_profile,
+    validate_name,
+)
 from bifrost.report import ReportTable, ask, confirm, is_interactive, make_console, row_limit
 from bifrost.save_sync import build_save_sync_preview, execute_save_sync_preview
 from bifrost.saves.profiles import PROFILES, find_compatible_profile, resolve_core_mapping
@@ -154,6 +168,33 @@ def _authorize_device(console: Console, url: str) -> DeviceAuthResult:
         raise SystemExit(EXIT_API_ERROR) from exc
     console.print("[green]Device authorized.[/green]")
     return result
+
+
+def _choose_profile_name(
+    console: Console, config: AppConfig, requested: str | None, *, interactive: bool
+) -> str | None:
+    """Profile name for the login just verified: --profile, else the RomM username.
+
+    None keeps the login in config.toml, as before profiles existed (used when the
+    server does not tell who the token belongs to).
+    """
+    suggested = requested
+    if suggested is None:
+        try:
+            with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
+                username = client.current_username()
+        except (AuthenticationError, NetworkError, ApiError):
+            username = None
+        suggested = profile_name_from_username(username) if username else None
+        if suggested is None:
+            console.print(
+                "[yellow]Could not read the RomM username; keeping the login in config.toml."
+                "[/yellow]"
+            )
+            return None
+    if interactive and requested is None:
+        suggested = ask("Profile name", default=suggested).strip() or suggested
+    return suggested
 
 
 def _abort_on_preflight(result: PreflightResult, console: Console) -> None:
@@ -257,6 +298,127 @@ def save_group() -> None:
 @main.group(help="View and update Bifrost configuration values.")
 def config() -> None:
     """Configuration command group."""
+
+
+@main.group(help="Manage user profiles: one RomM login and device per person.")
+def profile() -> None:
+    """User profile command group."""
+
+
+@profile.command(name="list", help="List the profiles; * is active, (default) is the fallback.")
+@config_path_option
+def profile_list(config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    active = active_profile(resolved_path)
+    fallback = default_profile(resolved_path)
+    names = list_profiles(resolved_path)
+    try:
+        # The login kept in config.toml by older installs is only listed while it exists
+        # and is not already a profile of its own (a copy left after moving to profiles).
+        legacy_token = load_config(resolved_path, require_login=False).file_romm.client_token
+        stored_tokens = {load_profile(resolved_path, n).client_token for n in names}
+        if legacy_token and legacy_token not in stored_tokens:
+            names = [DEFAULT_PROFILE, *names]
+    except ConfigError:
+        pass
+    for name in names:
+        marker = "[green]*[/green]" if name == active else " "
+        tags = []
+        if name == DEFAULT_PROFILE:
+            tags.append("config.toml")
+        if name == fallback:
+            tags.append("default")
+        note = f" [dim]({', '.join(tags)})[/dim]" if tags else ""
+        console.print(f" {marker} {name}{note}")
+
+
+@profile.command(name="add", help="Create a profile and log it in to RomM.")
+@click.argument("name")
+@click.option(
+    "--token",
+    "client_token",
+    default=None,
+    help="Use this client token instead of the web approval flow.",
+)
+@config_path_option
+def profile_add(name: str, client_token: str | None, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    try:
+        validate_name(name)
+        if name == DEFAULT_PROFILE or name in list_profiles(resolved_path):
+            raise ConfigError(f"Profile {name!r} already exists.")
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    try:
+        config = load_config(resolved_path, require_login=False)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    if client_token:
+        credentials = ProfileCredentials(client_token.strip())
+    else:
+        authorized = _authorize_device(console, config.file_romm.url)
+        credentials = ProfileCredentials(authorized.access_token, authorized.device_id)
+    try:
+        save_profile(resolved_path, name, credentials)
+        if not config.file_romm.client_token and not list_profiles(resolved_path)[1:]:
+            # Nothing else to fall back to: the first login on a config without one.
+            set_default_profile(resolved_path, name)
+            set_active_profile(resolved_path, name)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(
+        f"[green]Profile '{name}' created.[/green] Switch with: bifrost profile use {name}"
+    )
+    if not credentials.device_id:
+        console.print(
+            "[dim]No device yet: run 'bifrost device enroll' after switching to it.[/dim]"
+        )
+
+
+@profile.command(name="use", help="Make a profile the active one (--default: the fallback).")
+@click.argument("name")
+@click.option(
+    "--default",
+    "as_default",
+    is_flag=True,
+    help="Set the profile used when nobody chose one (background timers, watcher).",
+)
+@config_path_option
+def profile_use(name: str, as_default: bool, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    try:
+        if as_default:
+            set_default_profile(resolved_path, name)
+        else:
+            set_active_profile(resolved_path, name)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    label = "Default profile" if as_default else "Active profile"
+    console.print(f"{label}: [bold]{name}[/bold]")
+
+
+@profile.command(name="remove", help="Delete a profile (not the active one).")
+@click.argument("name")
+@click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+@config_path_option
+def profile_remove(name: str, yes: bool, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    if not yes and not confirm(f"Delete profile '{name}' and its stored login", default=False):
+        raise SystemExit(EXIT_OK)
+    try:
+        remove_profile(resolved_path, name)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(f"Profile '{name}' removed.")
 
 
 @main.group(
@@ -2105,7 +2267,15 @@ def _enroll_device(
             "romm": config.romm.model_copy(update={"device_id": response.device_id}),
         }
     )
-    save_config(updated_config, resolved_path)
+    if config.profile != DEFAULT_PROFILE:
+        # The device belongs to the active user profile, not to config.toml.
+        save_profile(
+            resolved_path,
+            config.profile,
+            ProfileCredentials(config.romm.client_token, response.device_id),
+        )
+    else:
+        save_config(updated_config, resolved_path)
 
     table = ReportTable(title="Bifrost Device Enrollment")
     table.add_column("Field")
@@ -2241,6 +2411,13 @@ def device_enroll(
     is_flag=True,
     help="Authorize this device from the RomM web UI (link or QR code); also enrolls it.",
 )
+@click.option(
+    "--profile",
+    "profile_name",
+    type=str,
+    default=None,
+    help="Store this login as a user profile with this name (default: the RomM username).",
+)
 @config_path_option
 @click.option(
     "--skip-verify",
@@ -2278,6 +2455,7 @@ def setup(
     pair: bool,
     pair_code: str | None,
     device_auth: bool,
+    profile_name: str | None,
     config_path: Path | None,
     skip_verify: bool,
     configure_paths: bool,
@@ -2313,6 +2491,7 @@ def setup(
             pair,
             pair_code,
             device_auth,
+            profile_name,
             configure_paths,
             nas_library_path,
             nas_resources_path,
@@ -2358,7 +2537,7 @@ def setup(
             console.print("[green]Pairing exchange completed.[/green]")
         else:
             existing_token = (
-                existing_config.romm.client_token if existing_config is not None else ""
+                existing_config.file_romm.client_token if existing_config is not None else ""
             )
             keep_existing_token = bool(existing_token) and confirm(
                 "Keep existing RomM Client Token",
@@ -2454,7 +2633,13 @@ def setup(
         romm=RommConfig(
             url=url_value,
             client_token=token_value,
-            device_id=authorized.device_id if authorized else base_config.romm.device_id,
+            device_id=(
+                authorized.device_id
+                if authorized
+                else base_config.file_romm.device_id
+                if token_value == base_config.file_romm.client_token
+                else ""
+            ),
         ),
         nas=NasConfig(
             library_path=resolved_paths["nas_library"],
@@ -2495,9 +2680,35 @@ def setup(
             raise SystemExit(EXIT_API_ERROR) from exc
 
         console.print(f"[green]Heartbeat verified:[/green] {heartbeat.summary}")
+        chosen_profile = _choose_profile_name(
+            console, config, profile_name, interactive=use_interactive_wizard
+        )
+    else:
+        chosen_profile = profile_name
+
+    if chosen_profile:
+        # The login lives in the user's profile; config.toml keeps only shared settings.
+        try:
+            validate_name(chosen_profile)
+            save_profile(
+                resolved_path,
+                chosen_profile,
+                ProfileCredentials(config.romm.client_token, config.romm.device_id),
+            )
+            set_active_profile(resolved_path, chosen_profile)
+            set_default_profile(resolved_path, chosen_profile)
+        except ConfigError as exc:
+            console.print(f"[red]Configuration error:[/red] {exc}")
+            raise SystemExit(EXIT_CONFIG_ERROR) from exc
+        config = config.model_copy(
+            update={"romm": config.romm.model_copy(update={"client_token": "", "device_id": ""})}
+        )
 
     save_path = save_config(config, resolved_path)
     console.print(f"[green]Configuration saved:[/green] {save_path}")
+    if chosen_profile:
+        console.print(f"[green]Logged in as profile '{chosen_profile}'.[/green]")
+        config = load_config(resolved_path)
 
     if not config.romm.device_id:
         if use_interactive_wizard:
