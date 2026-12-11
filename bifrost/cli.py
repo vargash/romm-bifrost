@@ -90,10 +90,10 @@ from bifrost.profile_store import (
     active_profile,
     default_profile,
     list_profiles,
-    load_profile,
     profile_name_from_username,
     remove_profile,
     save_profile,
+    selectable_profiles,
     set_active_profile,
     set_default_profile,
     validate_name,
@@ -326,16 +326,7 @@ def profile_list(config_path: Path | None) -> None:
     resolved_path = config_path or default_config_path()
     active = active_profile(resolved_path)
     fallback = default_profile(resolved_path)
-    names = list_profiles(resolved_path)
-    try:
-        # The login kept in config.toml by older installs is only listed while it exists
-        # and is not already a profile of its own (a copy left after moving to profiles).
-        legacy_token = load_config(resolved_path, require_login=False).file_romm.client_token
-        stored_tokens = {load_profile(resolved_path, n).client_token for n in names}
-        if legacy_token and legacy_token not in stored_tokens:
-            names = [DEFAULT_PROFILE, *names]
-    except ConfigError:
-        pass
+    names = selectable_profiles(resolved_path)
     for name in names:
         marker = "[green]*[/green]" if name == active else " "
         tags = []
