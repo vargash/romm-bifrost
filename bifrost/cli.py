@@ -70,6 +70,16 @@ from bifrost.preflight import (
     run_save_preflight,
     run_sync_preflight,
 )
+from bifrost.profile_store import (
+    DEFAULT_PROFILE,
+    ProfileCredentials,
+    active_profile,
+    list_profiles,
+    remove_profile,
+    save_profile,
+    set_active_profile,
+    validate_name,
+)
 from bifrost.report import ReportTable, ask, confirm, is_interactive, make_console, row_limit
 from bifrost.save_sync import build_save_sync_preview, execute_save_sync_preview
 from bifrost.saves.profiles import PROFILES, find_compatible_profile, resolve_core_mapping
@@ -257,6 +267,93 @@ def save_group() -> None:
 @main.group(help="View and update Bifrost configuration values.")
 def config() -> None:
     """Configuration command group."""
+
+
+@main.group(help="Manage user profiles: one RomM login and device per person.")
+def profile() -> None:
+    """User profile command group."""
+
+
+@profile.command(name="list", help="List the profiles and show which one is active.")
+@config_path_option
+def profile_list(config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    active = active_profile(resolved_path)
+    for name in [DEFAULT_PROFILE, *list_profiles(resolved_path)]:
+        marker = "[green]*[/green]" if name == active else " "
+        note = " [dim](config.toml)[/dim]" if name == DEFAULT_PROFILE else ""
+        console.print(f" {marker} {name}{note}")
+
+
+@profile.command(name="add", help="Create a profile and log it in to RomM.")
+@click.argument("name")
+@click.option(
+    "--token",
+    "client_token",
+    default=None,
+    help="Use this client token instead of the web approval flow.",
+)
+@config_path_option
+def profile_add(name: str, client_token: str | None, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    try:
+        validate_name(name)
+        if name == DEFAULT_PROFILE or name in list_profiles(resolved_path):
+            raise ConfigError(f"Profile {name!r} already exists.")
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    config, _ = load_config_or_exit(console, config_path)
+    if client_token:
+        credentials = ProfileCredentials(client_token.strip())
+    else:
+        authorized = _authorize_device(console, config.file_romm.url)
+        credentials = ProfileCredentials(authorized.access_token, authorized.device_id)
+    try:
+        save_profile(resolved_path, name, credentials)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(
+        f"[green]Profile '{name}' created.[/green] Switch with: bifrost profile use {name}"
+    )
+    if not credentials.device_id:
+        console.print(
+            "[dim]No device yet: run 'bifrost device enroll' after switching to it.[/dim]"
+        )
+
+
+@profile.command(name="use", help="Make a profile the active one.")
+@click.argument("name")
+@config_path_option
+def profile_use(name: str, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    try:
+        set_active_profile(resolved_path, name)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(f"Active profile: [bold]{name}[/bold]")
+
+
+@profile.command(name="remove", help="Delete a profile (not the active one).")
+@click.argument("name")
+@click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+@config_path_option
+def profile_remove(name: str, yes: bool, config_path: Path | None) -> None:
+    console = make_console()
+    resolved_path = config_path or default_config_path()
+    if not yes and not confirm(f"Delete profile '{name}' and its stored login", default=False):
+        raise SystemExit(EXIT_OK)
+    try:
+        remove_profile(resolved_path, name)
+    except ConfigError as exc:
+        console.print(f"[red]Configuration error:[/red] {exc}")
+        raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    console.print(f"Profile '{name}' removed.")
 
 
 @main.group(
@@ -2105,7 +2202,15 @@ def _enroll_device(
             "romm": config.romm.model_copy(update={"device_id": response.device_id}),
         }
     )
-    save_config(updated_config, resolved_path)
+    if config.profile != DEFAULT_PROFILE:
+        # The device belongs to the active user profile, not to config.toml.
+        save_profile(
+            resolved_path,
+            config.profile,
+            ProfileCredentials(config.romm.client_token, response.device_id),
+        )
+    else:
+        save_config(updated_config, resolved_path)
 
     table = ReportTable(title="Bifrost Device Enrollment")
     table.add_column("Field")
@@ -2358,7 +2463,7 @@ def setup(
             console.print("[green]Pairing exchange completed.[/green]")
         else:
             existing_token = (
-                existing_config.romm.client_token if existing_config is not None else ""
+                existing_config.file_romm.client_token if existing_config is not None else ""
             )
             keep_existing_token = bool(existing_token) and confirm(
                 "Keep existing RomM Client Token",
@@ -2454,7 +2559,7 @@ def setup(
         romm=RommConfig(
             url=url_value,
             client_token=token_value,
-            device_id=authorized.device_id if authorized else base_config.romm.device_id,
+            device_id=authorized.device_id if authorized else base_config.file_romm.device_id,
         ),
         nas=NasConfig(
             library_path=resolved_paths["nas_library"],

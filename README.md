@@ -137,6 +137,23 @@ to also show a QR code in the terminal, handy when setting up a machine from the
 bifrost setup --device-auth --url http://192.168.1.x:8080
 ```
 
+### User profiles
+
+Several people can use the same machine, each with their own RomM login and device. Paths, mappings and
+library settings stay shared in `config.toml`; a profile only holds the token and device id
+(`~/.config/bifrost/profiles/<name>/profile.toml`, mode 600).
+
+```bash
+bifrost profile add anna        # approve the new device in the RomM web UI (or --token rmm_...)
+bifrost profile use anna        # make it the active profile
+bifrost profile list            # * marks the active one
+bifrost profile remove anna     # not allowed while it is active
+```
+
+The profile already in `config.toml` is called `default` and needs no migration. Switching profile only
+changes which RomM account Bifrost talks to for now: local save files are not yet kept apart per profile,
+so do not switch users between a game and its save sync.
+
 ---
 
 ## Usage
