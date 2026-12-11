@@ -24,6 +24,9 @@ dependencies = [
 watch = [
   "watchdog>=4.0.0",
 ]
+qr = [
+  "segno>=1.6.0",
+]
 gui = [
   "pygame>=2.6.0",
 ]
@@ -68,5 +71,5 @@ no_implicit_optional = true
 strict_equality = true
 
 [[tool.mypy.overrides]]
-module = ["pygame", "pygame.*"]
+module = ["pygame", "pygame.*", "segno"]
 ignore_missing_imports = true

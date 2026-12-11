@@ -128,6 +128,15 @@ Device Pairing flow:
 bifrost setup --pair --url http://192.168.1.x:8080 --pair-code MCM9-FDSQ
 ```
 
+Device authorization (RomM 5.1+, no code to type): Bifrost prints a link and a short code, you approve the
+device in the RomM web UI, and it receives a scoped token and its device id, so no separate enrollment is
+needed. The wizard offers it as the first question. Install the `qr` extra (`pipx inject romm-bifrost segno`)
+to also show a QR code in the terminal, handy when setting up a machine from the TV.
+
+```bash
+bifrost setup --device-auth --url http://192.168.1.x:8080
+```
+
 ---
 
 ## Usage
