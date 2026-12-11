@@ -26,6 +26,7 @@ from bifrost.api.models import (
     SyncCompletePayload,
     SyncNegotiatePayload,
     SyncNegotiateResponse,
+    SyncSessionSchema,
 )
 from bifrost.cache import BifrostCache, merge_by_id
 from bifrost.config import AppConfig
@@ -864,6 +865,18 @@ class RommApiClient:
     def clear_activity(self, device_id: str) -> None:
         """DELETE /api/activity/heartbeat: stop showing this device as playing."""
         self._request("DELETE", "/api/activity/heartbeat", params={"device_id": device_id})
+
+    def last_sync_session(self, device_id: str) -> SyncSessionSchema | None:
+        """GET /api/sync/sessions for this device: its most recent session, or None.
+
+        The API does not document an order, so the newest of the returned page
+        (50 by default) is picked by ``initiated_at``.
+        """
+        data = self._request_json("GET", "/api/sync/sessions", params={"device_id": device_id})
+        if not isinstance(data, list):
+            raise ApiError("Unexpected response type for /api/sync/sessions")
+        sessions = [SyncSessionSchema.model_validate(item) for item in data]
+        return max(sessions, key=lambda x: x.initiated_at, default=None)
 
     def list_saves(
         self,

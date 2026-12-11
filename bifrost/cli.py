@@ -2591,6 +2591,26 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         _err("Authentication", str(exc))
     except (NetworkError, ApiError) as exc:
         _err("Connectivity", str(exc))
+    else:
+        if config.romm.device_id:
+            try:
+                with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
+                    last = client.last_sync_session(config.romm.device_id)
+            except (AuthenticationError, NetworkError, ApiError) as exc:
+                _warn("Last sync of this device", f"could not read sync history: {exc}")
+            else:
+                if last is None:
+                    _warn("Last sync of this device", "no sync session recorded yet")
+                else:
+                    detail = (
+                        f"{last.initiated_at} — {last.status}, "
+                        f"{last.operations_completed}/{last.operations_planned} done, "
+                        f"{last.operations_failed} failed"
+                    )
+                    if last.operations_failed or last.error_message:
+                        _warn("Last sync of this device", detail + (last.error_message or ""))
+                    else:
+                        _ok("Last sync of this device", detail)
 
     # ── 6. Systemd units ─────────────────────────────────────────────────
     console.print("\n[bold]Systemd units[/bold]")
