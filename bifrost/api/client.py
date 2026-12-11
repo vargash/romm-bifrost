@@ -682,6 +682,23 @@ class RommApiClient:
         self._roms_cache = items
         return items
 
+    def _drop_deleted_roms(self, roms: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Remove ROMs RomM no longer has from a delta-merged cache.
+
+        A delta fetch only returns ROMs that changed, so a ROM deleted on the server
+        would stay in the cache for good and its saves would be uploaded to a ROM id
+        that answers 404. The identifiers endpoint is one small request; if it fails,
+        the merged list is kept as it is.
+        """
+        try:
+            server_ids = set(self.list_rom_identifiers())
+        except (ApiError, NetworkError):
+            return roms
+        kept = [rom for rom in roms if rom.get("id") in server_ids]
+        if len(kept) != len(roms):
+            _log.info("dropped %d deleted ROM(s) from the ROM cache", len(roms) - len(kept))
+        return kept
+
     def list_roms_raw(self, use_cache: bool = True) -> list[dict[str, Any]]:
         # L1: in-memory
         if use_cache and self._roms_raw_cache is not None:
@@ -702,7 +719,7 @@ class RommApiClient:
                 if stale is not None:
                     try:
                         delta = self._fetch_roms_delta(last_fetched)
-                        merged = merge_by_id(stale, delta)
+                        merged = self._drop_deleted_roms(merge_by_id(stale, delta))
                         try:
                             self._cache.set("roms", merged, full_fetch=False)
                         except OSError:
