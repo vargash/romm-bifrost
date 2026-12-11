@@ -7,7 +7,7 @@ Ideas that are not implemented yet, with where each one would plug in. Nothing h
 ### Native save channels and snapshots
 
 - **What:** RomM 5.5 syncs saves in channels (one playthrough of a game) that hold snapshots, with branches when two devices push to the same channel. Endpoints: `GET/POST /api/channels`, `PATCH/DELETE /api/channels/{id}`, `GET/POST /api/snapshots`, `PATCH /api/snapshots/{id}`, `GET /api/saves/layouts`.
-- **Today:** Bifrost keeps using slots (`sync.slot`). `POST /api/saves` with a slot files the save as the next snapshot of the channel named after the slot, so uploads work, but conflicts, branches and pinning are invisible to Bifrost.
+- **Today:** Bifrost keeps using slots (`sync.slot`). `POST /api/saves` with a slot files the save as the next snapshot of the channel named after the slot, so uploads work, but conflicts, branches and pinning are invisible to Bifrost. **Observed 2026-12-11:** a save uploaded this way shows in the RomM web UI under the channel "default" with the label "legacy save" (Italian UI: "Client meno recente"). The UI shows that label for a save that has no snapshot, so uploads work but are not native snapshots. The claim above that the upload files the next snapshot was not true for this server (RomM 5.5.2); what decides the channel name was not checked.
 - **Effort and impact:** large, changes the sync model; only worth it if branch handling or pinning from the device matters.
 
 ## Ideas from the old `feature/romm-5.0-api-alignment` branch
