@@ -92,7 +92,16 @@ from bifrost.profile_store import (
     set_default_profile,
     validate_name,
 )
-from bifrost.report import ReportTable, ask, confirm, is_interactive, make_console, row_limit
+from bifrost.report import (
+    ReportTable,
+    ask,
+    check_result,
+    confirm,
+    is_interactive,
+    make_console,
+    row_limit,
+    section,
+)
 from bifrost.revocation import load_owed, pay_owed
 from bifrost.save_sync import build_save_sync_preview, execute_save_sync_preview
 from bifrost.saves.profiles import PROFILES, find_compatible_profile, resolve_core_mapping
@@ -2973,29 +2982,26 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
     _log = logging.getLogger("bifrost.doctor")
 
     def _ok(label: str, detail: str = "") -> None:
-        suffix = f"  {detail}" if detail else ""
-        console.print(f"  [green]✓[/green] {label}{suffix}")
+        check_result(console, "ok", label, detail)
         if write_log:
             _log.info("doctor OK: %s %s", label, detail)
 
     def _warn(label: str, detail: str = "") -> None:
-        suffix = f"\n    {detail}" if detail else ""
-        console.print(f"  [yellow]⚠[/yellow] {label}{suffix}")
+        check_result(console, "warn", label, detail)
         if write_log:
             _log.warning("doctor WARN: %s %s", label, detail)
 
     def _err(label: str, detail: str = "") -> None:
         nonlocal has_errors
         has_errors = True
-        suffix = f"\n    [dim]{detail}[/dim]" if detail else ""
-        console.print(f"  [red]✗[/red] {label}{suffix}")
+        check_result(console, "error", label, detail)
         if write_log:
             _log.error("doctor ERR: %s %s", label, detail)
 
-    console.print("\n[bold]Bifrost Doctor[/bold]\n")
+    console.print("\n[bold]Bifrost Doctor[/bold]")
 
     # ── 1. Config ────────────────────────────────────────────────────────
-    console.print("[bold]Config[/bold]")
+    section(console, "Config")
     try:
         config = load_config(resolved_path)
         _ok("Config file loaded", str(resolved_path))
@@ -3005,7 +3011,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         raise SystemExit(EXIT_CONFIG_ERROR) from exc
 
     # ── 2. NAS paths ─────────────────────────────────────────────────────
-    console.print("\n[bold]NAS paths[/bold]")
+    section(console, "NAS paths")
     nas_lib = Path(config.nas.library_path).expanduser()
     nas_res = Path(config.nas.resources_path).expanduser()
     for label, path in [("NAS library", nas_lib), ("NAS resources", nas_res)]:
@@ -3022,7 +3028,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
                 _err(label, f"permission denied: {path}")
 
     # ── 3. Local paths ───────────────────────────────────────────────────
-    console.print("\n[bold]Local paths[/bold]")
+    section(console, "Local paths")
     local_paths: list[tuple[str, str]] = [
         ("ES-DE ROMs", config.esde.roms_path),
         ("ES-DE gamelists", config.esde.gamelists_path),
@@ -3038,7 +3044,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
             _warn(label, f"does not exist yet (will be created on first sync): {p}")
 
     # ── 3b. ES-DE extension filters ──────────────────────────────────────
-    console.print("\n[bold]ES-DE extension filters[/bold]")
+    section(console, "ES-DE extension filters")
     from bifrost.esde_check import hidden_links
 
     hidden = hidden_links(config)
@@ -3052,7 +3058,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         )
 
     # ── 3b. Users: queued saves and logins still to revoke ───────────────
-    console.print("\n[bold]Users[/bold]")
+    section(console, "Users")
     queued_by_user = {
         name: len(queued_files(outbox_root(resolved_path, name)))
         for name in selectable_profiles(resolved_path)
@@ -3070,7 +3076,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         _warn("Logins of removed users not yet revoked", f"{owed_logins}; retried by save sync")
 
     # ── 3c. GUI launcher ─────────────────────────────────────────────────
-    console.print("\n[bold]GUI launcher[/bold]")
+    section(console, "GUI launcher")
     from bifrost.gui import launcher as gui_launcher
     from bifrost.gui.app import pygame_available
 
@@ -3083,7 +3089,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         _warn("ES-DE launcher not installed", "Run: bifrost gui install-launcher")
 
     # ── 4. Disk space ────────────────────────────────────────────────────
-    console.print("\n[bold]Disk space[/bold]")
+    section(console, "Disk space")
     try:
         usage = shutil.disk_usage(Path.home())
         free_gb = usage.free / (1024**3)
@@ -3099,7 +3105,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
         _warn("Home partition", str(exc))
 
     # ── 5. RomM connectivity ─────────────────────────────────────────────
-    console.print("\n[bold]RomM connectivity[/bold]")
+    section(console, "RomM connectivity")
     try:
         with RommApiClient(config, timeout_seconds=config.romm.timeout_seconds) as client:
             hb = client.heartbeat()
@@ -3130,7 +3136,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
                         _ok("Last sync of this device", detail)
 
     # ── 6. Systemd units ─────────────────────────────────────────────────
-    console.print("\n[bold]Systemd units[/bold]")
+    section(console, "Systemd units")
     unit_names = [
         "bifrost-sync.timer",
         "bifrost-save-sync.timer",
@@ -3150,7 +3156,7 @@ def doctor(config_path: Path | None, write_log: bool) -> None:
             _warn(unit, f"state={state or 'not installed'}")
 
     # ── 7. Recent log ────────────────────────────────────────────────────
-    console.print("\n[bold]Recent log (last 20 lines)[/bold]")
+    section(console, "Recent log (last 20 lines)")
     log_file = _log_dir() / "bifrost.log"
     if log_file.exists():
         lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -3511,6 +3517,14 @@ def systemd_install(
     raise SystemExit(EXIT_OK)
 
 
+def _systemd_time(stamp: str) -> str:
+    """'Fri 2026-12-11 10:34:56 CET' as '2026-12-11 10:34'; anything else unchanged."""
+    parts = stamp.split()
+    if len(parts) >= 3 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[1]):
+        return f"{parts[1]} {parts[2][:5]}"
+    return stamp
+
+
 @systemd_group.command(name="status", help="Show status of all Bifrost systemd units.")
 def systemd_status() -> None:
     import subprocess
@@ -3542,10 +3556,10 @@ def systemd_status() -> None:
 
         if unit.endswith(".timer"):
             ts = props.get("NextElapseUSecRealtime", "")
-            last_str = f"next: {ts[:19]}" if ts and ts != "0" else "—"
+            last_str = f"next: {_systemd_time(ts)}" if ts and ts != "0" else "—"
         else:
             ts = props.get("ExecMainExitTimestamp", "")
-            last_str = ts[:19] if ts and ts != "0" else "—"
+            last_str = _systemd_time(ts) if ts and ts != "0" else "—"
 
         color = "green" if active in ("active", "inactive") and loaded == "loaded" else "yellow"
         table.add_row(unit, loaded, f"[{color}]{active_str}[/{color}]", last_str)

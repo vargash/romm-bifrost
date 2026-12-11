@@ -7,6 +7,8 @@ answered on stdin, so another program (the GUI) can render tables itself and ans
 
     {"type": "message", "text": "..."}
     {"type": "table", "title": "...", "columns": ["..."], "rows": [["..."]]}
+    {"type": "section", "title": "..."}
+    {"type": "status", "level": "ok"|"warn"|"error", "text": "...", "detail": "..."}
     {"type": "prompt", "id": 1, "kind": "confirm"|"choice"|"text",
      "question": "...", "choices": ["..."], "default": "...", "secret": false}
 
@@ -171,6 +173,32 @@ def confirm(question: str, *, default: bool = False) -> bool:
         )
         return answer.strip().lower() in ("y", "yes", "true", "1")
     return Confirm.ask(question, default=default)
+
+
+_MARKS = {"ok": "[green]✓[/green]", "warn": "[yellow]⚠[/yellow]", "error": "[red]✗[/red]"}
+
+
+def section(console: Console, title: str) -> None:
+    """Start a titled group of results, after a blank line."""
+    if isinstance(console, EventConsole):
+        console._emit({"type": "section", "title": plain(title)})
+    else:
+        console.print(f"\n[bold]{title}[/bold]")
+
+
+def check_result(console: Console, level: str, text: str, detail: str = "") -> None:
+    """One check result: ``level`` is "ok", "warn" or "error"."""
+    if isinstance(console, EventConsole):
+        console._emit(
+            {"type": "status", "level": level, "text": plain(text), "detail": plain(detail)}
+        )
+        return
+    if level == "ok":
+        tail = f"  {detail}" if detail else ""
+    else:
+        dim = level == "error"
+        tail = (f"\n    [dim]{detail}[/dim]" if dim else f"\n    {detail}") if detail else ""
+    console.print(f"  {_MARKS[level]} {text}{tail}")
 
 
 def row_limit(default: int = 25) -> int | None:

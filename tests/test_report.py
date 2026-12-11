@@ -24,9 +24,7 @@ class Events:
 
 
 @pytest.fixture
-def events(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> Iterator[Events]:
+def events(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Iterator[Events]:
     monkeypatch.setenv("BIFROST_OUTPUT", "jsonl")
     monkeypatch.setattr(report, "_event_console", None)
     yield Events(capsys)
@@ -128,3 +126,27 @@ def test_row_limit_is_a_screenful_for_people_and_unlimited_for_programs(
         assert report.row_limit() is None
     finally:
         report._event_console = None
+
+
+def test_sections_and_check_results_become_events(events: Events) -> None:
+    console = report.make_console()
+
+    report.section(console, "Disk space")
+    report.check_result(console, "warn", "Home partition", "1.0 GB free")
+
+    assert events.read() == [
+        {"type": "section", "title": "Disk space"},
+        {"type": "status", "level": "warn", "text": "Home partition", "detail": "1.0 GB free"},
+    ]
+
+
+def test_check_results_print_marks_on_a_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+    from rich.console import Console
+
+    console = Console(width=80, color_system=None)
+
+    report.section(console, "Disk")
+    report.check_result(console, "ok", "Home", "fine")
+    report.check_result(console, "error", "Mount", "gone")
+
+    assert capsys.readouterr().out == "\nDisk\n  ✓ Home  fine\n  ✗ Mount\n    gone\n"

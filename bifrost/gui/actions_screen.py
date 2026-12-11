@@ -73,6 +73,7 @@ class ActionScreen:
         self.choice = 0  # highlighted answer of a pending "choice" prompt
         self.osk = OnScreenKeyboard()  # answer editor of a pending "text" prompt
         self.pan = 0  # pixels the log is scrolled to the right
+        self.page = 10  # lines in view, set by the drawing code; a page scroll moves this many
         self.table: TableScreen | None = None  # the table browser, while one is open
         self._tables_opened = 0
         self.exit_code: int | None = None
@@ -127,6 +128,10 @@ class ActionScreen:
                 self.scroll += 1
             elif action is Action.DOWN:
                 self.scroll = max(0, self.scroll - 1)
+            elif action is Action.PAGE_UP:
+                self.scroll += self.page - 1
+            elif action is Action.PAGE_DOWN:
+                self.scroll = max(0, self.scroll - (self.page - 1))
             elif action is Action.LEFT:
                 self.pan = max(0, self.pan - PAN_STEP)
             elif action is Action.RIGHT:

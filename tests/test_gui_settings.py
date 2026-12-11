@@ -213,6 +213,7 @@ def test_controller_buttons_and_stick_become_events(sdl) -> None:  # type: ignor
     assert press(sdl.CONTROLLER_BUTTON_B) == [Event(Action.BACK)]
     assert press(sdl.CONTROLLER_BUTTON_START) == [Event(Action.CONFIRM)]
     assert press(sdl.CONTROLLER_BUTTON_DPAD_UP) == [Event(Action.UP)]
+    app._translate(sdl, sdl.event.Event(sdl.CONTROLLERBUTTONUP, button=0), state, layout, stick)
     assert press(sdl.CONTROLLER_BUTTON_X) == [Event(Action.FIND)]
     assert press(sdl.CONTROLLER_BUTTON_Y) == []
 
@@ -222,7 +223,23 @@ def test_controller_buttons_and_stick_become_events(sdl) -> None:  # type: ignor
     assert stick.active
     assert stick.due(1000) == [Event(Action.DOWN)]
     assert stick.due(1050) == []  # still inside the repeat delay
-    assert stick.due(1300) == [Event(Action.DOWN)]
+    assert stick.due(1350) == [Event(Action.DOWN)]
+    assert stick.due(1380) == []
+    assert stick.due(1410) == [Event(Action.DOWN)]  # then it runs quickly
+
+
+def test_held_dpad_button_repeats_until_released(sdl) -> None:  # type: ignore[no-untyped-def]
+    from bifrost.gui import app
+
+    state, layout, stick = _screen([]), app._Layout(), app._StickRepeater()
+    down = sdl.event.Event(sdl.CONTROLLERBUTTONDOWN, button=sdl.CONTROLLER_BUTTON_DPAD_DOWN)
+    assert app._translate(sdl, down, state, layout, stick) == [Event(Action.DOWN)]
+
+    assert stick.active
+    assert stick.due(100) == []
+    up = sdl.event.Event(sdl.CONTROLLERBUTTONUP, button=sdl.CONTROLLER_BUTTON_DPAD_DOWN)
+    app._translate(sdl, up, state, layout, stick)
+    assert not stick.active and stick.due(1000) == []
 
 
 def test_ctrl_v_pastes_clipboard_only_while_editing(sdl, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -294,7 +311,10 @@ def test_every_screen_renders_and_home_opens_settings(sdl, tmp_path: Path) -> No
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
         app.UiFont(sdl, 64),
-        app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
+        app.UiFont(sdl, 38),
+        app.UiFont(sdl, 28),
+        app.UiFont(sdl, 22),
+        app.UiFont(sdl, 22, monospace=True),
     )
     settings = _screen([])
     screens = [HomeScreen(), settings]
@@ -330,9 +350,14 @@ def test_action_screens_render_in_every_mode(sdl) -> None:  # type: ignore[no-un
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
         app.UiFont(sdl, 64),
-        app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
+        app.UiFont(sdl, 38),
+        app.UiFont(sdl, 28),
+        app.UiFont(sdl, 22),
+        app.UiFont(sdl, 22, monospace=True),
     )
-    screen = ActionScreen("Sync", (Command("Apply", "Writes", ("sync",), confirm=True),), lambda c: Done())
+    screen = ActionScreen(
+        "Sync", (Command("Apply", "Writes", ("sync",), confirm=True),), lambda c: Done()
+    )
 
     layout = app._Layout()
     app._draw(sdl, surface, fonts, screen, layout)
@@ -352,7 +377,9 @@ def test_table_browser_renders_filter_rows_detail_and_search(sdl) -> None:  # ty
     from bifrost.gui.actions_screen import ActionScreen, Command
     from bifrost.gui.blocks import Block, Table
 
-    rows = [["asset", "create" if i % 5 == 0 else "ok", f"/home/u/media/x/g{i}.png"] for i in range(80)]
+    rows = [
+        ["asset", "create" if i % 5 == 0 else "ok", f"/home/u/media/x/g{i}.png"] for i in range(80)
+    ]
 
     class Runner:
         returncode: int | None = 0
@@ -369,7 +396,10 @@ def test_table_browser_renders_filter_rows_detail_and_search(sdl) -> None:  # ty
     surface = sdl.display.set_mode((1280, 720))
     fonts = app._Fonts(
         app.UiFont(sdl, 64),
-        app.UiFont(sdl, 38), app.UiFont(sdl, 28), app.UiFont(sdl, 22), app.UiFont(sdl, 22, monospace=True)
+        app.UiFont(sdl, 38),
+        app.UiFont(sdl, 28),
+        app.UiFont(sdl, 22),
+        app.UiFont(sdl, 22, monospace=True),
     )
     screen = ActionScreen("Sync", (Command("Preview", "x", ("sync",)),), lambda c: Runner())
     screen.handle(Event(Action.ACCEPT))

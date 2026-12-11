@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from bifrost.gui.blocks import Block, Table, Text
+from bifrost.gui.blocks import Block, Section, Status, Table, Text
 
 Measure = Callable[[str], int]  # pixel width of a string in the log font
 CELL_MAX_CHARS = 48
@@ -17,6 +17,10 @@ _NUMERIC = re.compile(r"^[-+]?[\d.,]+%?$")
 
 INLINE_ROWS = 30  # longer tables show this many rows in the log and open in the table browser
 MIN_PREFIX = 12
+EMPTY_VALUES = ("", "—", "-")  # fields with nothing to say are left out
+RECORD_MAX_ROWS = 8  # a short table with several columns reads better as one card per row
+FIELD_GAP = 36  # pixels between the fields of a record line
+STATUS_INDENT = 36  # pixels the status icon takes before the text
 
 
 def common_prefix(values: Iterable[str]) -> str:
@@ -40,12 +44,28 @@ def common_prefix(values: Iterable[str]) -> str:
 
 @dataclass(frozen=True)
 class VLine:
-    kind: Literal["text", "note", "gap", "title", "head", "row"]
+    kind: Literal[
+        "text",
+        "note",
+        "gap",
+        "title",
+        "head",
+        "row",
+        "section",
+        "ok",
+        "warn",
+        "error",
+        "record",
+        "fields",
+    ]
     text: str = ""
     cells: tuple[str, ...] = ()
     widths: tuple[int, ...] = ()  # pixel width of each column
     right: tuple[bool, ...] = ()  # right-align the column (numbers)
     alt: bool = False  # shaded row
+    indent: bool = False  # under a status line: start after its icon
+    tone: str = ""  # "ok" | "warn" | "error" colour of a record's dot
+    tones: tuple[str, ...] = ()  # per cell of a "fields" line, like tone
 
 
 def wrap(measure: Measure, text: str, width: int) -> list[str]:
@@ -75,8 +95,75 @@ def shorten(text: str, limit: int = CELL_MAX_CHARS) -> str:
     return text[:head] + "…" + text[-(limit - 1 - head) :]
 
 
+_TONES = {
+    "ok": "ok fresh active running loaded enabled yes done synced connected up",
+    "warn": "stale inactive dead skipped disabled no",
+    "error": "failed error expired stale-error unreachable down",
+}
+_WORD_TONE = {word: tone for tone, words in _TONES.items() for word in words.split()}
+_RANK = {"": 0, "ok": 1, "warn": 2, "error": 3}
+_ISO = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$")
+
+
+def value_tone(value: str) -> str:
+    """Colour of a state word such as "fresh" or "active/waiting"; "" for anything else."""
+    tones = [_WORD_TONE.get(part, "") for part in value.strip().lower().split("/")]
+    return max(tones, key=_RANK.__getitem__)
+
+
+def tidy(value: str) -> str:
+    """A timestamp as "date time" without seconds and zone; any other value unchanged."""
+    match = _ISO.match(value)
+    return f"{match.group(1)} {match.group(2)}" if match else value
+
+
 def large_table(table: Table) -> bool:
     return len(table.rows) > INLINE_ROWS
+
+
+def _as_records(table: Table) -> bool:
+    """Short tables with several columns, unless they hold paths (which are better aligned)."""
+    if len(table.columns) < 3 or not 0 < len(table.rows) <= RECORD_MAX_ROWS:
+        return False
+    return not any(
+        common_prefix(row[i] for row in table.rows if i < len(row))
+        for i in range(len(table.columns))
+    )
+
+
+def _record_lines(measure: Measure, table: Table, width: int) -> list[VLine]:
+    """One card per row: its first cell as the title, the other columns as labelled fields."""
+    lines = [VLine("gap")]
+    if table.title:
+        lines.append(VLine("title", text=table.title))
+    for row in table.rows:
+        cells = [tidy(c) for c in row[: len(table.columns)]]
+        cells += [""] * (len(table.columns) - len(cells))
+        tones = [value_tone(c) for c in cells[1:]]
+        worst = max(tones, key=_RANK.__getitem__, default="")
+        lines.append(VLine("gap"))
+        lines.append(VLine("record", text=shorten(cells[0], 60), tone=worst))
+        line: list[tuple[str, str, str]] = []
+        used = 0
+        for label, value, tone in zip(table.columns[1:], cells[1:], tones, strict=True):
+            if value in EMPTY_VALUES:
+                continue
+            size = measure(f"{label} {value}")
+            if line and used + FIELD_GAP + size > width - STATUS_INDENT:
+                lines.append(_fields_line(line))
+                line, used = [], 0
+            used += size + (FIELD_GAP if line else 0)
+            line.append((label, value, tone))
+        if line:
+            lines.append(_fields_line(line))
+    lines.append(VLine("gap"))
+    return lines
+
+
+def _fields_line(fields: list[tuple[str, str, str]]) -> VLine:
+    cells = tuple(c for label, value, _ in fields for c in (label, value))
+    tones = tuple(t for _, _, tone in fields for t in ("", tone))
+    return VLine("fields", cells=cells, tones=tones)
 
 
 def _table_lines(measure: Measure, table: Table) -> tuple[list[VLine], int]:
@@ -118,16 +205,30 @@ def _table_lines(measure: Measure, table: Table) -> tuple[list[VLine], int]:
     return lines, sum(widths)
 
 
-def layout_blocks(
-    blocks: Iterable[Block], measure: Measure, width: int
-) -> tuple[list[VLine], int]:
+def layout_blocks(blocks: Iterable[Block], measure: Measure, width: int) -> tuple[list[VLine], int]:
     """Lines for blocks, plus the pixel width of the widest table (for panning)."""
     lines: list[VLine] = []
     widest = 0
     for block in blocks:
         if isinstance(block, Text):
-            lines.extend(VLine("text", text=part) for part in wrap(measure, block.text, width))
+            for row in block.text.split("\n"):  # a newline is not a glyph the font can draw
+                lines.extend(VLine("text", text=part) for part in wrap(measure, row, width))
+        elif isinstance(block, Section):
+            lines.extend([VLine("gap"), VLine("section", text=block.title)])
+        elif isinstance(block, Status):
+            room = width - STATUS_INDENT
+            first, *more = wrap(measure, block.text, room) or [""]
+            lines.append(VLine(block.level, text=first))  # type: ignore[arg-type]
+            lines.extend(VLine("text", text=part, indent=True) for part in more)
+            if block.detail:
+                lines.extend(
+                    VLine("note", text=part, indent=True)
+                    for part in wrap(measure, block.detail, room)
+                )
         elif isinstance(block, Table):
+            if _as_records(block):
+                lines.extend(_record_lines(measure, block, width))
+                continue
             table_lines, table_width = _table_lines(measure, block)
             lines.extend(table_lines)
             widest = max(widest, table_width)
