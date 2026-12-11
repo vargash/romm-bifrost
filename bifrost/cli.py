@@ -555,6 +555,9 @@ def gui_install_launcher(
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(EXIT_CONFIG_ERROR) from exc
     console.print(f"[green]written[/green]  {written}")
+    gamelist = launcher.gamelist_file(config, target)
+    if launcher.register(gamelist):
+        console.print(f"[green]listed[/green]   {gamelist}")
     console.print(
         "\nRestart ES-DE (or reload its game lists) and open the [bold]Bifrost[/bold] entry in "
         "the emulators system. The GUI needs pygame: pipx inject romm-bifrost pygame"
@@ -571,10 +574,13 @@ def gui_uninstall_launcher(directory: Path | None, config_path: Path | None) -> 
     console = make_console()
     config, _ = load_config_or_exit(console, config_path)
     try:
-        removed = launcher.remove(directory or launcher.default_directory(config))
+        target = directory or launcher.default_directory(config)
+        removed = launcher.remove(target)
     except launcher.LauncherError as exc:
         console.print(f"[red]Error:[/red] {exc}")
         raise SystemExit(EXIT_CONFIG_ERROR) from exc
+    if removed:
+        launcher.unregister(launcher.gamelist_file(config, target))
     console.print(f"[red]removed[/red]  {removed}" if removed else "Nothing to remove.")
     raise SystemExit(EXIT_OK)
 
