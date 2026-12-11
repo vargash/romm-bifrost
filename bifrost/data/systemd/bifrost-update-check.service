@@ -1,0 +1,17 @@
+[Unit]
+Description=Bifrost update check — look for a newer release on GitHub
+Documentation=https://github.com/vargash/romm-bifrost
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Only records whether a newer release exists; installing is always manual.
+# The leading "-" keeps an offline boot from marking the unit failed.
+ExecStart=-%h/.local/bin/bifrost update
+StandardOutput=journal
+StandardError=journal
+RemainAfterExit=no
+
+[Install]
+WantedBy=default.target
