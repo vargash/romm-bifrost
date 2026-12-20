@@ -639,6 +639,8 @@ RomM turns a ROM into a folder (a "multi-file game") as soon as you add extras t
 - Folders it can't classify (no files, cue/bin sets) and platforms outside the list keep the previous behaviour: the folder itself is linked.
 - Add other platforms with `[esde].inner_file_platforms = ["saturn"]`.
 - **Switch updates and DLC:** the `update/` and `dlc/` folders stay out of ES-DE's list. Set `[esde].extras_path` (e.g. `~/Emulation/switch-extras`) and `bifrost sync` links them as `<extras_path>/switch/<game>/update` and `.../dlc`; point the emulator's external content / add-on folder at `<extras_path>/switch`. Off by default; stale links are removed on sync while the NAS is reachable.
+- **Pinball (Visual Pinball X):** each table is a folder with its `.vpx` plus sidecar files that must stay together, so the folder stays linked as a whole and the gamelist entry points at the table inside it (`./<folder>/<table>.vpx`). Media is looked up under `<folder>/<table>` as ES-DE expects. A folder with several tables lists the first one by name. ES-DE's own system is `vpinball` (with its built-in Visual Pinball launch command), so map it: `[esde.system_map]` `pinball = "vpinball"`.
+- **PinMAME ROMs:** firmware of the `pinball` platform is linked under `<bios_path>/pinball/` instead of flat, since it is thousands of per-game archives. Point PinMAME's ROM path there.
 - The folder is read from the NAS mount; while the NAS is unreachable the ROM is left as it is.
 - `bifrost sync --incremental` also removes the dead link left under the old name.
 

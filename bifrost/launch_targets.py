@@ -23,6 +23,16 @@ DEFAULT_INNER_FILE_PLATFORMS: frozenset[str] = frozenset(
     {"ps2", "gc", "wii", "psp", "dreamcast", "switch"}
 )
 
+# Systems whose folder ROMs stay linked as folders, while ES-DE launches the game file
+# inside (extensions to look for). The gamelist entry points at ``./<folder>/<file>``.
+_VPX_FILES = (".vpx", ".vpxz")
+# "vpinball" is the ES-DE system name that RomM's "pinball" is mapped to (see system_map).
+NESTED_GAME_EXTENSIONS: dict[str, tuple[str, ...]] = {"pinball": _VPX_FILES, "vpinball": _VPX_FILES}
+
+# Platforms whose firmware is kept in its own ``<bios_path>/<slug>`` folder, since the
+# files are a pile of per-game archives rather than the few BIOS images emulators expect.
+BIOS_SUBFOLDER_PLATFORMS: frozenset[str] = frozenset({"pinball"})
+
 # Platforms whose folder ROMs carry update/dlc folders an emulator can load from a directory.
 EXTRAS_PLATFORMS: frozenset[str] = frozenset({"switch"})
 EXTRAS_SUBFOLDERS: tuple[str, ...] = ("update", "dlc")
@@ -62,6 +72,17 @@ class LaunchEntry:
 
 def inner_file_platforms(config: AppConfig) -> frozenset[str]:
     return DEFAULT_INNER_FILE_PLATFORMS | frozenset(config.esde.inner_file_platforms)
+
+
+def nested_game_file(slug: str | None, folder: Path) -> str | None:
+    """Name of the game file inside a folder ROM of a nested-game system, if there is one.
+
+    None when the system doesn't use nested games, the folder can't be read or it
+    holds no file with a known extension (the first one by name wins).
+    """
+    extensions = NESTED_GAME_EXTENSIONS.get(slug or "")
+    files = _top_level_files(folder) if extensions else None
+    return next((f for f in files or [] if f.lower().endswith(extensions or ())), None)
 
 
 def _top_level_files(folder: Path) -> list[str] | None:
@@ -129,6 +150,7 @@ class InnerFolderScan:
     launch_names: dict[int, str] = field(default_factory=dict)  # ROM id → its single link name
     disc_links: dict[int, list[str]] = field(default_factory=dict)  # ROM id → disc link names
     handled_ids: frozenset[int] = frozenset()  # every folder ROM resolved by file scan
+    nested_paths: dict[int, str] = field(default_factory=dict)  # ROM id → "folder/game file"
 
 
 def scan_inner_folders(
@@ -142,6 +164,7 @@ def scan_inner_folders(
     launch_names: dict[int, str] = {}
     disc_links: dict[int, list[str]] = {}
     handled: set[int] = set()
+    nested_paths: dict[int, str] = {}
     for rom in roms_raw:
         rom_id = rom.get("id")
         platform_id = rom.get("platform_id")
@@ -156,9 +179,15 @@ def scan_inner_folders(
         ):
             continue
         slug = platform_slug_by_id.get(platform_id)
+        folder = rom_target_path(roms_root, path_hint, fs_name)
+        if slug in NESTED_GAME_EXTENSIONS:
+            game_file = nested_game_file(slug, folder)
+            if game_file:
+                nested_paths[rom_id] = f"{fs_name}/{game_file}"
+                handled.add(rom_id)
+            continue
         if slug not in inner_platforms:
             continue
-        folder = rom_target_path(roms_root, path_hint, fs_name)
         entries = launch_entries(slug, fs_name, "", folder, inner_platforms)
         if entries is None:
             continue
@@ -167,7 +196,7 @@ def scan_inner_folders(
             disc_links[rom_id] = [e.name for e in entries]
         elif entries[0].target != folder:
             launch_names[rom_id] = entries[0].name
-    return InnerFolderScan(launch_names, disc_links, frozenset(handled))
+    return InnerFolderScan(launch_names, disc_links, frozenset(handled), nested_paths)
 
 
 _SCAN_FIELDS = {"id", "platform_id", "fs_name", "fs_extension", "full_path", "fs_path"}
