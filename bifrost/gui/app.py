@@ -805,12 +805,19 @@ def _draw_add_user(pygame: Any, surface: Any, fonts: _Fonts, state: AddUserScree
         surface.blit(font.render(_fit_end(font, text, room), color), (left, y))
         y += font.linesize + 14
     y += 18
-    widgets.caption(pygame, surface, "OR OPEN", left, y, t.FAINT)
+    widgets.caption(pygame, surface, "OR TYPE THIS ADDRESS", left, y, t.FAINT)
     y += 34
-    for text in (request.verification_url,):
+    # RomM's page has no code field: the code travels in the address.
+    address = request.verification_url_complete
+    # Never cut the end: it carries the code. Break before the query when too wide.
+    parts = [address]
+    if fonts.body.size(address)[0] > room and "?" in address:
+        head, query = address.split("?", 1)
+        parts = [head, f"?{query}"]
+    for text in parts:
         surface.blit(fonts.body.render(_fit_end(fonts.body, text, room), t.ACCENT), (left, y))
         y += fonts.body.linesize + 18
-    widgets.caption(pygame, surface, "AND ENTER THE CODE", left, y, t.FAINT)
+    widgets.caption(pygame, surface, "CODE TO CHECK", left, y, t.FAINT)
     y += 34
     code = pixel.text_surface(pygame, request.user_code.upper(), 6, t.TEXT)
     surface.blit(code, (left, y))

@@ -136,7 +136,8 @@ def is_pipx_install() -> bool:
 
 def _extras() -> str:
     found = [extra for extra, module in _EXTRAS if importlib.util.find_spec(module) is not None]
-    return ",".join(found)
+    # The QR code of the add-user flow is small and pure Python: every install gets it.
+    return ",".join(dict.fromkeys([*found, "qr"]))
 
 
 def _spec(wheel: Path, extras: str) -> str:

@@ -28,12 +28,12 @@ die()     { error "$*"; exit 1; }
 
 # ── parse args ─────────────────────────────────────────────────────────────
 MODE=install
-EXTRAS="watch"
+EXTRAS="watch,qr"
 for arg in "$@"; do
   case "$arg" in
     --update)    MODE=update ;;
     --uninstall) MODE=uninstall ;;
-    --with-gui)  EXTRAS="watch,gui" ;;
+    --with-gui)  EXTRAS="watch,qr,gui" ;;
     --help|-h)
       echo "Usage: $0 [--update|--uninstall] [--with-gui]"
       exit 0
