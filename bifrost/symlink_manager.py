@@ -13,11 +13,13 @@ from bifrost.api.client import RommApiClient
 from bifrost.api.models import PlatformSummary, RomSummary
 from bifrost.config import AppConfig
 from bifrost.launch_targets import (
+    BIOS_SUBFOLDER_PLATFORMS,
     LaunchEntry,
     esde_rom_name,
     extras_entries,
     inner_file_platforms,
     launch_entries,
+    nested_game_file,
     rom_target_path,
 )
 
@@ -140,7 +142,12 @@ def _rom_launch(
         claimed[(slug, entry.name)] = rom.id
     # Several entries (discs) share one playlist named after the folder.
     stem_source = entries[0].name if len(entries) == 1 else esde_rom_name(slug, fs_name, True)
-    return entries, Path(stem_source).stem
+    stem = Path(stem_source).stem
+    # ES-DE looks media up under the game's path relative to the system folder.
+    game_file = None if rom.fs_extension else nested_game_file(slug, target)
+    if game_file:
+        stem = f"{stem_source}/{Path(game_file).stem}"
+    return entries, stem
 
 
 def _extras_ops(
@@ -164,6 +171,17 @@ def _bios_target_path(bios_root: Path, file_path: str, file_name: str) -> Path:
     if not str(candidate) or candidate.name != file_name:
         candidate = candidate / file_name
     return bios_root / candidate
+
+
+def _bios_destination(emudeck_bios_root: Path, bios_root: Path, target: Path) -> Path:
+    """Where a firmware file is linked: flat, except for platforms with their own folder."""
+    try:
+        platform = target.relative_to(bios_root).parts[0]
+    except (ValueError, IndexError):
+        platform = ""
+    if platform in BIOS_SUBFOLDER_PLATFORMS and target.parent != bios_root:
+        return emudeck_bios_root / platform / target.name
+    return emudeck_bios_root / target.name
 
 
 def plan_incremental_symlink_ops(
@@ -364,7 +382,7 @@ def plan_symlink_operations(config: AppConfig, client: RommApiClient) -> list[Sy
         else:
             target = bios_root / file_name
 
-        destination = emudeck_bios_root / file_name
+        destination = _bios_destination(emudeck_bios_root, bios_root, target)
         ops.append(
             SymlinkOperation(
                 category="bios",
@@ -480,7 +498,8 @@ def plan_stale_removals(
     # BIOS symlinks.
     if emudeck_bios_root.is_dir():
         planned_bios: set[Path] = {op.destination for op in ops if op.category == "bios"}
-        for item in emudeck_bios_root.iterdir():
+        bios_dirs = [emudeck_bios_root, *(emudeck_bios_root / s for s in BIOS_SUBFOLDER_PLATFORMS)]
+        for item in (i for d in bios_dirs if d.is_dir() for i in d.iterdir()):
             if not item.is_symlink():
                 continue
             if item in planned_bios:

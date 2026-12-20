@@ -280,6 +280,53 @@ def test_gamelist_path_follows_the_inner_game_file(tmp_path: Path):
     assert "_bifrost_launch_name" not in cached[0]
 
 
+# --- nested game files (pinball) ------------------------------------------
+
+TABLE = "Lord of the Rings (Stern 2003)"
+
+
+def test_pinball_folder_stays_linked_and_media_follows_the_table_file(tmp_path: Path):
+    folder = _folder_rom(tmp_path, [f"{TABLE} VPW 1.6.vpx", "notes.txt"], name=TABLE, slug="pinball")
+    ops = plan_symlink_operations(_config(tmp_path), _Client([_summary(TABLE, "pinball")], "pinball"))
+
+    assert [(op.destination, op.target) for op in ops if op.category == "rom"] == [
+        (tmp_path / "esde" / "pinball" / TABLE, folder)
+    ]
+    assert [op.destination for op in ops if op.category == "asset"] == [
+        tmp_path / "media" / "pinball" / "covers" / TABLE / f"{TABLE} VPW 1.6.png"
+    ]
+
+
+def test_pinball_gamelist_path_points_at_the_table_inside_the_folder(tmp_path: Path):
+    _folder_rom(tmp_path, [f"{TABLE} VPW 1.6.vpx"], name=TABLE, slug="pinball")
+    raw = _raw()
+    raw.update(name=TABLE, fs_name=TABLE, full_path=f"roms/pinball/{TABLE}")
+    tagged, _ = _with_launch_names(_config(tmp_path), _RawClient([raw]), [raw], {2: "pinball"})
+
+    assert _rom_path_value(tagged[0]) == f"./{TABLE}/{TABLE} VPW 1.6.vpx"
+
+
+def test_pinball_folder_without_a_table_file_is_left_alone(tmp_path: Path):
+    _folder_rom(tmp_path, ["notes.txt"], name=TABLE, slug="pinball")
+    scan = scan_inner_folders(_config(tmp_path), [_raw()], {2: "pinball"})
+    assert scan.nested_paths == {}
+
+
+def test_pinball_firmware_goes_to_its_own_bios_folder(tmp_path: Path):
+    class Firmware(_Client):
+        def list_firmware(self, platform_id=None):
+            return [
+                {"id": 1, "file_name": "lotr.zip", "file_path": "bios/pinball"},
+                {"id": 2, "file_name": "scph1001.bin", "file_path": "bios/psx"},
+            ]
+
+    ops = plan_symlink_operations(_config(tmp_path), Firmware([], "pinball"))
+    assert sorted(op.destination for op in ops if op.category == "bios") == [
+        tmp_path / "bios" / "pinball" / "lotr.zip",
+        tmp_path / "bios" / "scph1001.bin",
+    ]
+
+
 # --- saves and states -----------------------------------------------------
 
 

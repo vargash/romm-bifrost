@@ -243,9 +243,10 @@ def _with_launch_names(
     """
     inner = scan_inner_folders(config, roms, platform_slug_by_id)
     api_discs = detect_folder_multidisc_from_api(roms, client, inner.handled_ids)
+    launch_names = {**inner.launch_names, **inner.nested_paths}
     tagged = [
-        {**rom, _LAUNCH_NAME_KEY: inner.launch_names[rom["id"]]}
-        if rom.get("id") in inner.launch_names
+        {**rom, _LAUNCH_NAME_KEY: launch_names[rom["id"]]}
+        if rom.get("id") in launch_names
         else rom
         for rom in roms
     ]
