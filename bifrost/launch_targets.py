@@ -25,7 +25,9 @@ DEFAULT_INNER_FILE_PLATFORMS: frozenset[str] = frozenset(
 
 # Systems whose folder ROMs stay linked as folders, while ES-DE launches the game file
 # inside (extensions to look for). The gamelist entry points at ``./<folder>/<file>``.
-NESTED_GAME_EXTENSIONS: dict[str, tuple[str, ...]] = {"pinball": (".vpx", ".vpxz")}
+_VPX_FILES = (".vpx", ".vpxz")
+# "vpinball" is the ES-DE system name that RomM's "pinball" is mapped to (see system_map).
+NESTED_GAME_EXTENSIONS: dict[str, tuple[str, ...]] = {"pinball": _VPX_FILES, "vpinball": _VPX_FILES}
 
 # Platforms whose firmware is kept in its own ``<bios_path>/<slug>`` folder, since the
 # files are a pile of per-game archives rather than the few BIOS images emulators expect.
