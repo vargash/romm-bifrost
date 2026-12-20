@@ -19,7 +19,6 @@ from bifrost.launch_targets import (
     extras_entries,
     inner_file_platforms,
     launch_entries,
-    nested_game_file,
     rom_target_path,
 )
 
@@ -142,12 +141,7 @@ def _rom_launch(
         claimed[(slug, entry.name)] = rom.id
     # Several entries (discs) share one playlist named after the folder.
     stem_source = entries[0].name if len(entries) == 1 else esde_rom_name(slug, fs_name, True)
-    stem = Path(stem_source).stem
-    # ES-DE looks media up under the game's path relative to the system folder.
-    game_file = None if rom.fs_extension else nested_game_file(slug, target)
-    if game_file:
-        stem = f"{stem_source}/{Path(game_file).stem}"
-    return entries, stem
+    return entries, Path(stem_source).stem
 
 
 def _extras_ops(

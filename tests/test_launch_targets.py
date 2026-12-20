@@ -280,36 +280,36 @@ def test_gamelist_path_follows_the_inner_game_file(tmp_path: Path):
     assert "_bifrost_launch_name" not in cached[0]
 
 
-# --- nested game files (pinball) ------------------------------------------
+# --- pinball: the game file is picked by extension ------------------------
 
 TABLE = "Lord of the Rings (Stern 2003)"
 
 
-def test_pinball_folder_stays_linked_and_media_follows_the_table_file(tmp_path: Path):
-    folder = _folder_rom(tmp_path, [f"{TABLE} VPW 1.6.vpx", "notes.txt"], name=TABLE, slug="pinball")
+def test_pinball_table_is_linked_as_its_vpx_file_and_media_follow_it(tmp_path: Path):
+    folder = _folder_rom(tmp_path, ["notes.txt", f"{TABLE} VPW 1.6.vpx"], name=TABLE, slug="pinball")
     ops = plan_symlink_operations(_config(tmp_path), _Client([_summary(TABLE, "pinball")], "pinball"))
 
     assert [(op.destination, op.target) for op in ops if op.category == "rom"] == [
-        (tmp_path / "esde" / "pinball" / TABLE, folder)
+        (tmp_path / "esde" / "pinball" / f"{TABLE} VPW 1.6.vpx", folder / f"{TABLE} VPW 1.6.vpx")
     ]
-    assert [op.destination for op in ops if op.category == "asset"] == [
-        tmp_path / "media" / "pinball" / "covers" / TABLE / f"{TABLE} VPW 1.6.png"
+    assert [op.destination.name for op in ops if op.category == "asset"] == [
+        f"{TABLE} VPW 1.6.png"
     ]
 
 
-def test_pinball_gamelist_path_points_at_the_table_inside_the_folder(tmp_path: Path):
-    _folder_rom(tmp_path, [f"{TABLE} VPW 1.6.vpx"], name=TABLE, slug="pinball")
+def test_pinball_gamelist_path_is_the_linked_table_file(tmp_path: Path):
+    _folder_rom(tmp_path, [f"{TABLE} VPW 1.6.vpx", "notes.txt"], name=TABLE, slug="vpinball")
     raw = _raw()
-    raw.update(name=TABLE, fs_name=TABLE, full_path=f"roms/pinball/{TABLE}")
-    tagged, _ = _with_launch_names(_config(tmp_path), _RawClient([raw]), [raw], {2: "pinball"})
+    raw.update(name=TABLE, fs_name=TABLE, full_path=f"roms/vpinball/{TABLE}")
+    tagged, _ = _with_launch_names(_config(tmp_path), _RawClient([raw]), [raw], {2: "vpinball"})
 
-    assert _rom_path_value(tagged[0]) == f"./{TABLE}/{TABLE} VPW 1.6.vpx"
+    assert _rom_path_value(tagged[0]) == f"./{TABLE} VPW 1.6.vpx"
 
 
-def test_pinball_folder_without_a_table_file_is_left_alone(tmp_path: Path):
-    _folder_rom(tmp_path, ["notes.txt"], name=TABLE, slug="pinball")
-    scan = scan_inner_folders(_config(tmp_path), [_raw()], {2: "pinball"})
-    assert scan.nested_paths == {}
+def test_pinball_folder_without_a_table_file_keeps_the_folder_link(tmp_path: Path):
+    folder = _folder_rom(tmp_path, ["notes.txt"], name=TABLE, slug="pinball")
+    entries = launch_entries("pinball", TABLE, "", folder, DEFAULT_INNER_FILE_PLATFORMS | {"pinball"})
+    assert [e.target for e in entries] == [folder]
 
 
 def test_pinball_firmware_goes_to_its_own_bios_folder(tmp_path: Path):
