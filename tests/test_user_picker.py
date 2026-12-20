@@ -130,6 +130,29 @@ def test_refresh_avatar_stores_the_picture_of_the_user(
     assert avatar_file(config_path, "luca") is None
 
 
+def test_refresh_avatar_downloads_again_only_when_the_user_changed(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = {"updated_at": "t1", "image": PNG, "downloads": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/users/me":
+            return httpx.Response(200, json={"id": 7, "updated_at": state["updated_at"]})
+        state["downloads"] += 1
+        return httpx.Response(200, content=state["image"])
+
+    _patch_client(monkeypatch, handler)
+
+    assert refresh_avatar(config_path, "anna") is True
+    assert refresh_avatar(config_path, "anna") is True
+    assert state["downloads"] == 1
+
+    state.update(updated_at="t2", image=PNG + b"new")
+    assert refresh_avatar(config_path, "anna") is True
+    path = avatar_file(config_path, "anna")
+    assert state["downloads"] == 2 and path is not None and path.read_bytes() == PNG + b"new"
+
+
 def test_refresh_avatar_drops_the_picture_when_the_user_has_none(
     config_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

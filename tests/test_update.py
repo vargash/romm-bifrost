@@ -175,3 +175,13 @@ def test_cli_check_offline_exits_api_error(httpx_mock: HTTPXMock) -> None:
 
     httpx_mock.add_exception(httpx.ConnectError("down"))
     assert CliRunner().invoke(main, ["update"]).exit_code == EXIT_API_ERROR
+
+
+_REAL_EXTRAS = update._extras
+
+
+def test_extras_always_include_the_qr_package(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        update.importlib.util, "find_spec", lambda name: object() if name == "pygame" else None
+    )
+    assert _REAL_EXTRAS() == "gui,qr"

@@ -164,8 +164,8 @@ def _authorize_device(console: Console, url: str) -> DeviceAuthResult:
         console.print("\nApprove this device in RomM:")
         console.print(f"  [cyan]{request.verification_url_complete}[/cyan]")
         console.print(
-            f"  or open {request.verification_url} and enter the code "
-            f"[bold]{request.user_code}[/bold]"
+            f"  (the page has no code field: the code is the [bold]user_code[/bold] "
+            f"part of the address, [bold]{request.user_code}[/bold])"
         )
         qr = render_qr(request.verification_url_complete)
         if qr:
@@ -2367,7 +2367,7 @@ def save_sync(
         )
 
     if apply and on_event in (None, "startup"):
-        refresh_avatar(resolved_path, config.profile)  # once a day at most
+        refresh_avatar(resolved_path, config.profile)  # downloads only when RomM's copy changed
         revoked, owed = pay_owed(resolved_path)  # logins of removed users still to revoke
         if revoked or owed:
             _cli_log.info("revocations of removed users: %d done, %d still owed", revoked, owed)
