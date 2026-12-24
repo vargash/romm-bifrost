@@ -3645,16 +3645,36 @@ def _esde_scripts_dir() -> Path:
     return Path("~/ES-DE/scripts").expanduser()
 
 
+def _hook_command(bifrost_bin: str | None = None) -> str:
+    """Shell-ready command that runs Bifrost from an ES-DE hook script.
+
+    Hooks run without the user's PATH, so prefer the ``bifrost`` script that sits
+    next to the running interpreter (the pipx or venv bin directory) before
+    falling back to ``python -m bifrost``. Each word is quoted on its own: a
+    single quoted ``"python -m bifrost"`` would be looked up as one file name.
+    """
+    if bifrost_bin:
+        return shlex.quote(bifrost_bin)
+    found = shutil.which("bifrost")
+    if found:
+        return shlex.quote(found)
+    sibling = Path(sys.executable).parent / "bifrost"
+    if sibling.is_file():
+        return shlex.quote(str(sibling))
+    return f"{shlex.quote(sys.executable)} -m bifrost"
+
+
 def _esde_script_content(event: str, bifrost_bin: str) -> str:
+    """Script text for ``event``; ``bifrost_bin`` is a shell-ready command."""
     b = bifrost_bin
     if event == "startup":
         return (
             "#!/bin/sh\n"
             "# Bifrost startup — incremental ROM sync + stale check + save sync.\n"
             "# Managed by bifrost esde-hooks install — do not edit manually.\n"
-            f'timeout 15 "{b}" sync --apply --incremental --quiet >/dev/null 2>&1 || true\n'
-            f'setsid "{b}" sync --check-stale --quiet >/dev/null 2>&1 &\n'
-            f'setsid "{b}" save sync --apply \\\n'
+            f'timeout 15 {b} sync --apply --incremental --quiet >/dev/null 2>&1 || true\n'
+            f'setsid {b} sync --check-stale --quiet >/dev/null 2>&1 &\n'
+            f'setsid {b} save sync --apply \\\n'
             "    --on-event startup >/dev/null 2>&1 &\n"
             "exit 0\n"
         )
@@ -3663,7 +3683,7 @@ def _esde_script_content(event: str, bifrost_bin: str) -> str:
             "#!/bin/sh\n"
             "# Bifrost save sync — pull save before game launch.\n"
             "# Managed by bifrost esde-hooks install — do not edit manually.\n"
-            f'exec "{b}" save sync --apply \\\n'
+            f'exec {b} save sync --apply \\\n'
             '    --rom-path "$1" --on-event game-start --timeout 8 >/dev/null 2>&1 || exit 0\n'
         )
     if event == "game-end":
@@ -3671,7 +3691,7 @@ def _esde_script_content(event: str, bifrost_bin: str) -> str:
             "#!/bin/sh\n"
             "# Bifrost save sync — push save after game exits.\n"
             "# Managed by bifrost esde-hooks install — do not edit manually.\n"
-            f'setsid "{b}" save sync --apply \\\n'
+            f'setsid {b} save sync --apply \\\n'
             '    --rom-path "$1" --on-event game-end >/dev/null 2>&1 &\n'
             "exit 0\n"
         )
@@ -3680,7 +3700,7 @@ def _esde_script_content(event: str, bifrost_bin: str) -> str:
             "#!/bin/sh\n"
             f"# Bifrost save sync — flush saves on {event}.\n"
             "# Managed by bifrost esde-hooks install — do not edit manually.\n"
-            f'"{b}" save sync --apply \\\n'
+            f'{b} save sync --apply \\\n'
             f"    --on-event {event} --timeout 30 >/dev/null 2>&1 || exit 0\n"
         )
     if event == "suspend":
@@ -3688,7 +3708,7 @@ def _esde_script_content(event: str, bifrost_bin: str) -> str:
             "#!/bin/sh\n"
             "# Bifrost save sync — best-effort push on suspend.\n"
             "# Managed by bifrost esde-hooks install — do not edit manually.\n"
-            f'setsid "{b}" save sync --apply \\\n'
+            f'setsid {b} save sync --apply \\\n'
             "    --on-event suspend >/dev/null 2>&1 &\n"
             "exit 0\n"
         )
@@ -3724,7 +3744,7 @@ def esde_hooks_install(
     console = make_console()
     dst_root = scripts_path or _esde_scripts_dir()
 
-    resolved_bin = bifrost_bin or shutil.which("bifrost") or (sys.executable + " -m bifrost")
+    resolved_bin = _hook_command(bifrost_bin)
 
     if not dry_run:
         dst_root.mkdir(parents=True, exist_ok=True)
